@@ -10,13 +10,16 @@
  * Script Properties:
  *   WEBHOOK_URL                   Google Chat webhook – ALL messages go to this one space
  *   CAL_ID_INSOLE, CAL_ID_STUDIO  calendar IDs (insoles + foot care share CAL_ID_INSOLE)
+ *   HOLIDAY_CALENDAR_ID           optional, e.g. ja.japanese#holiday@group.v.calendar.google.com:
+ *                                 days with an event in this calendar are closed for bookings
  *   MENTION_...                   optional "users/<id>" of the person in charge, see config.js
  *                                 (mentionProperty of departments, services and delivery)
  *
  * API
- *   GET  ?action=slots&service=insole&persons=2   -> {ok, date, duration, slots:[{start,end}]}
+ *   GET  ?action=week&service=insole&persons=2    -> {ok, today, duration, days:[{date, weekday, closed, slots:[{start,end}]}]}
+ *   GET  ?action=slots&service=insole&persons=2   -> {ok, date, duration, slots:[{start,end}]}   (today only)
  *   POST body (text/plain, JSON), one of
- *     service:  {requestId, lang, service, type: 'now'|'later', name, persons, start?}
+ *     service:  {requestId, lang, service, type: 'now'|'later', name, persons, start?, date?: 'YYYY-MM-DD'}
  *     visit:    {requestId, lang, kind: 'visit', host, department, name, company?}
  *     delivery: {requestId, lang, kind: 'delivery', carrier, company?}
  *     -> {ok:true, mode?: 'now'|'wait', start?, end?} | {ok:false, reason:'taken'|'full'|'invalid'|...}
@@ -42,7 +45,11 @@ var CHAT_TEXT = {
 
   // Services (ZEPHI insoles / foot care, photo studio)
   now: '*🔔 お客様がいらっしゃいました｜{service}*\n{name}様（{persons}名）',
-  later: '*🕒 ご予約が入りました｜{service}｜{start}–{end}*\n{name}様（{persons}名）',
+  later: '*🕒 ご予約が入りました｜{service}｜{date} {start}–{end}*\n{name}様（{persons}名）',
+  // {date}: "本日" for today, otherwise e.g. "12/2（水）"
+  dateToday: '本日',
+  dateFormat: '{m}/{d}（{w}）',
+  weekdays: ['日', '月', '火', '水', '木', '金', '土'],
   // "Now" with calendar check (services with nowCheck: ZEPHI):
   nowBooked: '🗓 {start}–{end} でカレンダーに登録しました',
   wait: '*⏳ 待合室でお待ちいただいています｜{service}*\n{name}様（{persons}名）',
@@ -98,7 +105,9 @@ function doGet(e) {
     return ContentService.createTextOutput('invalid callback');
   }
   var result;
-  if (p.action === 'slots') {
+  if (p.action === 'week') {
+    result = handleWeek_(p.service, p.persons);
+  } else if (p.action === 'slots') {
     result = handleSlots_(p.service, p.persons);
   } else if (p.action === 'book') {
     result = handleRequest_(parseJson_(p.data));
@@ -116,7 +125,8 @@ function doPost(e) {
 
 /* ===== Slots ===== */
 
-function handleSlots_(serviceId, personsRaw) {
+/** Free slots for today and the next days: {ok, today, duration, days:[{date, weekday, closed, slots}]} */
+function handleWeek_(serviceId, personsRaw, daysOverride) {
   var service = KioskLogic.findService(KIOSK_CONFIG, serviceId);
   var persons = parseInt(personsRaw, 10);
   if (!service || !KioskLogic.isValidPersons(persons, service.peopleMax)) {
@@ -124,17 +134,23 @@ function handleSlots_(serviceId, personsRaw) {
   }
   var duration = KioskLogic.durationFor(service, persons);
   if (service.types.indexOf('later') === -1) {
-    return { ok: true, service: service.id, persons: persons, duration: duration, slots: [] };
+    return { ok: true, service: service.id, persons: persons, duration: duration, days: [] };
   }
   try {
-    var day = today_();
+    var days = daysOverride || KIOSK_CONFIG.bookingDays || 1;
+    var today = today_();
+    var ctx = calendarContext_(service, today, days);
     return {
       ok: true,
-      date: day.ymd,
+      today: today.ymd,
       service: service.id,
       persons: persons,
       duration: duration,
-      slots: KioskLogic.computeFreeSlots(slotOptions_(service, persons, day))
+      days: KioskLogic.computeWeek({
+        service: service, persons: persons, today: today.ymd, days: days, nowMinutes: today.nowMinutes,
+        busyByDate: ctx.busyByDate, closedDates: ctx.closedDates,
+        leadMinutes: KIOSK_CONFIG.slotLeadMinutes, stepMinutes: KIOSK_CONFIG.slotStepMinutes, maxSlots: KIOSK_CONFIG.maxSlots
+      })
     };
   } catch (err) {
     console.error('Slot calculation failed for ' + service.id + ': ' + err.message);
@@ -142,16 +158,37 @@ function handleSlots_(serviceId, personsRaw) {
   }
 }
 
-function slotOptions_(service, persons, day) {
-  return {
-    blocks: service.openingBlocks,
-    busy: busyIntervals_(getCalendar_(service), day),
-    nowMinutes: day.nowMinutes,
-    leadMinutes: KIOSK_CONFIG.slotLeadMinutes,
-    stepMinutes: KIOSK_CONFIG.slotStepMinutes,
-    durationMinutes: KioskLogic.durationFor(service, persons),
-    maxSlots: KIOSK_CONFIG.maxSlots
-  };
+/** Today's free slots only (older kiosk versions, testSlots). */
+function handleSlots_(serviceId, personsRaw) {
+  var week = handleWeek_(serviceId, personsRaw, 1);
+  if (!week.ok) return week;
+  return { ok: true, date: week.today, service: week.service, persons: week.persons, duration: week.duration,
+           slots: week.days && week.days.length ? week.days[0].slots : [] };
+}
+
+/** Room bookings and holidays from today up to today + days - 1 (one query per calendar). */
+function calendarContext_(service, today, days) {
+  var calendar = getCalendar_(service);
+  var lastDay = dayRange_(KioskLogic.addDays(today.ymd, days - 1));
+  var events = calendar.getEvents(today.start, lastDay.end);
+  var holidays = holidayEvents_(today.start, lastDay.end);
+  var busyByDate = {}, closedDates = {};
+  for (var i = 0; i < days; i++) {
+    var ymd = KioskLogic.addDays(today.ymd, i);
+    var range = i === 0 ? today : dayRange_(ymd);
+    busyByDate[ymd] = busyFromEvents_(events, range);
+    if (holidays.some(function (ev) { return overlaps_(ev, range); })) closedDates[ymd] = true;
+  }
+  return { calendar: calendar, busyByDate: busyByDate, closedDates: closedDates };
+}
+
+/** Booking options of one day (opening blocks, bookings, "now" only today). */
+function dayOptions_(service, persons, ymd, today, ctx) {
+  return KioskLogic.dayOptions({
+    service: service, persons: persons, date: ymd, dayIndex: KioskLogic.daysBetween(today.ymd, ymd),
+    nowMinutes: today.nowMinutes, busy: ctx.busyByDate[ymd], closed: !!ctx.closedDates[ymd],
+    leadMinutes: KIOSK_CONFIG.slotLeadMinutes, stepMinutes: KIOSK_CONFIG.slotStepMinutes, maxSlots: KIOSK_CONFIG.maxSlots
+  });
 }
 
 /* ===== Requests (service now / later, visit, delivery) ===== */
@@ -181,13 +218,14 @@ function dispatch_(req) {
  */
 function bookNow_(req, service) {
   var day = today_();
-  var calendar = getCalendar_(service);
-  var duration = KioskLogic.durationFor(service, req.persons);
+  var ctx = calendarContext_(service, day, 1);
+  var calendar = ctx.calendar;
+  var options = dayOptions_(service, req.persons, day.ymd, day, ctx);   // closed day -> no blocks -> full
   var decision = KioskLogic.decideNow({
-    blocks: service.openingBlocks,
-    busy: busyIntervals_(calendar, day),
+    blocks: options.blocks,
+    busy: options.busy,
     nowMinutes: day.nowMinutes,
-    durationMinutes: duration
+    durationMinutes: options.durationMinutes
   });
   if (decision.mode === 'full') return { ok: false, reason: 'full' };
 
@@ -241,27 +279,28 @@ function handleRequest_(data) {
 /** "later": re-check the slot (we hold the script lock), create the event, notify. */
 function bookLater_(req, service) {
   var day = today_();
-  var calendar = getCalendar_(service);
+  var date = req.date || day.ymd;
+  var dayIndex = KioskLogic.daysBetween(day.ymd, date);
+  // outside today .. today + bookingDays - 1 (e.g. an old screen after midnight): reload the slots
+  if (dayIndex < 0 || dayIndex >= (KIOSK_CONFIG.bookingDays || 1)) return { ok: false, reason: 'taken' };
+
+  var ctx = calendarContext_(service, day, dayIndex + 1);
+  var options = dayOptions_(service, req.persons, date, day, ctx);
   var startMin = KioskLogic.parseHHMM(req.start);
-  var duration = KioskLogic.durationFor(service, req.persons);
-  var free = KioskLogic.isIntervalFree({
-    blocks: service.openingBlocks,
-    busy: busyIntervals_(calendar, day),
-    nowMinutes: day.nowMinutes,
-    durationMinutes: duration
-  }, startMin);
-  if (!free) return { ok: false, reason: 'taken' };
+  var duration = options.durationMinutes;
+  if (options.closed || !KioskLogic.isIntervalFree(options, startMin)) return { ok: false, reason: 'taken' };
 
   var full = { kind: 'service', lang: req.lang, service: service.id, type: 'later', name: req.name,
-               persons: req.persons, start: req.start, end: KioskLogic.formatHHMM(startMin + duration) };
-  calendar.createEvent(
+               persons: req.persons, date: date, today: day.ymd,
+               start: req.start, end: KioskLogic.formatHHMM(startMin + duration) };
+  ctx.calendar.createEvent(
     KioskLogic.buildEventTitle(full, service, CHAT_TEXT),
-    dateAt_(day.ymd, startMin),
-    dateAt_(day.ymd, startMin + duration),
+    dateAt_(date, startMin),
+    dateAt_(date, startMin + duration),
     { description: KioskLogic.buildEventDescription(full, service, CHAT_TEXT) }
   );
   var notified = notify_(full);
-  return { ok: true, start: full.start, end: full.end, notified: notified };
+  return { ok: true, date: date, start: full.start, end: full.end, notified: notified };
 }
 
 /* ===== Calendar ===== */
@@ -274,9 +313,22 @@ function getCalendar_(service) {
   return calendar;
 }
 
-/** Today's events as busy intervals in minutes; all-day events block the whole day. */
-function busyIntervals_(calendar, day) {
-  return calendar.getEvents(day.start, day.end).map(function (ev) {
+/** Optional holiday calendar (Script Property HOLIDAY_CALENDAR_ID): its events close the day. */
+function holidayEvents_(start, end) {
+  var id = PropertiesService.getScriptProperties().getProperty('HOLIDAY_CALENDAR_ID');
+  if (!id) return [];
+  var calendar = CalendarApp.getCalendarById(id.trim());
+  if (!calendar) { console.error('Holiday calendar not found (HOLIDAY_CALENDAR_ID) – add it to Google Calendar first.'); return []; }
+  return calendar.getEvents(start, end);
+}
+
+function overlaps_(ev, range) {
+  return ev.getStartTime().getTime() < range.end.getTime() && ev.getEndTime().getTime() > range.start.getTime();
+}
+
+/** Events of one day as busy intervals in minutes; all-day events block the whole day. */
+function busyFromEvents_(events, day) {
+  return events.filter(function (ev) { return overlaps_(ev, day); }).map(function (ev) {
     if (ev.isAllDayEvent()) return { start: 0, end: KioskLogic.DAY_MINUTES };
     var s = ev.getStartTime(), e = ev.getEndTime();
     return {
@@ -293,12 +345,18 @@ function nowDate_() {
 }
 
 function today_() {
-  var tz = KIOSK_CONFIG.timeZone;
   var now = nowDate_();
-  var ymd = Utilities.formatDate(now, tz, 'yyyy-MM-dd');
+  var day = dayRange_(Utilities.formatDate(now, KIOSK_CONFIG.timeZone, 'yyyy-MM-dd'));
+  day.nowMinutes = minutesOfDay_(now);
+  return day;
+}
+
+/** Start and end (exclusive) of a calendar day in the kiosk time zone. */
+function dayRange_(ymd) {
+  var tz = KIOSK_CONFIG.timeZone;
   var start = Utilities.parseDate(ymd + ' 00:00', tz, 'yyyy-MM-dd HH:mm');
   var end = new Date(Utilities.parseDate(ymd + ' 23:59', tz, 'yyyy-MM-dd HH:mm').getTime() + 60000);
-  return { ymd: ymd, start: start, end: end, nowMinutes: minutesOfDay_(now) };
+  return { ymd: ymd, start: start, end: end };
 }
 
 function minutesOfDay_(date) {
@@ -388,10 +446,14 @@ function testWebhook() {
   console.log('testWebhook sent: ' + sendToChat_(text));
 }
 
-/** Checks calendar access and prints today's free slots for every service. */
+/** Checks calendar access and prints the free slots of the next days for every service. */
 function testSlots() {
   KioskLogic.activeServices(KIOSK_CONFIG).forEach(function (s) {
-    console.log(s.id + ': ' + JSON.stringify(handleSlots_(s.id, '1')));
+    var week = handleWeek_(s.id, '1');
+    if (!week.ok) { console.log(s.id + ': ' + JSON.stringify(week)); return; }
+    week.days.forEach(function (d) {
+      console.log(s.id + ' ' + d.date + (d.closed ? ' closed' : ': ' + d.slots.map(function (x) { return x.start; }).join(' ')));
+    });
   });
 }
 

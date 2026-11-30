@@ -34,7 +34,7 @@ function slots(service, persons, now, busy, extra) {
     leadMinutes: cfg.slotLeadMinutes,
     stepMinutes: cfg.slotStepMinutes,
     durationMinutes: L.durationFor(service, persons),
-    maxSlots: cfg.maxSlots
+    maxSlots: 8   // the algorithm tests below were written for 8 slots
   };
   for (var k in (extra || {})) opts[k] = extra[k];
   return L.computeFreeSlots(opts).map(function (s) { return s.start + '-' + s.end; });
@@ -136,7 +136,7 @@ eq(L.buildChatMessage({ lang: 'ja', type: 'now', name: '山田', persons: 2 }, i
 eq(L.buildChatMessage({ lang: 'de', type: 'now', name: 'Müller', persons: 1 }, studio, T),
   '*🔔 お客様がいらっしゃいました｜📸 フォトスタジオ*\nMüller様（1名）\n🇩🇪 ドイツ語の同行が必要です', 'de now studio: escort');
 eq(L.buildChatMessage({ lang: 'en', type: 'later', name: 'Smith', persons: 3, start: '14:00', end: '15:15' }, insole, T),
-  '*🕒 ご予約が入りました｜👟 ZEPHI インソール｜14:00–15:15*\nSmith様（3名）\n🇬🇧 英語の同行が必要です', 'en later: range + escort');
+  '*🕒 ご予約が入りました｜👟 ZEPHI インソール｜本日 14:00–15:15*\nSmith様（3名）\n🇬🇧 英語の同行が必要です', 'en later: range + escort');
 eq(L.buildChatMessage({ lang: 'ko', type: 'now', name: '김', persons: 1 }, footcare, T),
   '*🔔 お客様がいらっしゃいました｜🦶 ZEPHI フットケア*\n김様（1名）\n🇰🇷 韓国語のお客様（対応可能）', 'ko foot care: info line, no escort');
 var noEscort = clone(insole); noEscort.escortLanguages = [];
@@ -236,6 +236,24 @@ eq(['ja', 'en', 'ko', 'de'].every(function (l) { return KIOSK_FLAGS[l].indexOf('
 eq(/[\u{1F300}-\u{1FAFF}]/u.test(JSON.stringify([cfg.services, cfg.serviceGroups, cfg.delivery.icon])), false, 'no emoji icons in the UI config');
 eq(L.buildChatMessage({ lang: 'ja', type: 'now', name: 'A', persons: 1 }, { id: 'x', name: { ja: 'テスト' }, escortLanguages: [] }, { now: '{service}', escortNote: {}, infoNote: {} }),
   'テスト', 'chat fallback label uses the Japanese name (no icon key)');
+
+/* =================== week: days and dates =================== */
+eq([L.addDays('2026-11-30', 1), L.addDays('2026-12-31', 1), L.addDays('2028-02-28', 1), L.daysBetween('2026-11-30', '2026-12-06')],
+  ['2026-12-01', '2027-01-01', '2028-02-29', 6], 'date maths (month / year end, leap year)');
+eq([L.weekdayOf('2026-11-30'), L.weekdayOf('2026-12-05'), L.weekdayOf('2026-12-06')], [1, 6, 0], 'weekday of a date');
+eq([L.isValidYmd('2026-12-01'), L.isValidYmd('2026-02-30'), L.isValidYmd('2026-1-5'), L.isValidYmd(20261201)], [true, false, false, false], 'date validation');
+eq([L.chatDateLabel('2026-11-30', '2026-11-30', T), L.chatDateLabel('2026-12-02', '2026-11-30', T), L.chatDateLabel(undefined, '2026-11-30', T)],
+  ['本日', '12/2（水）', '本日'], 'chat date label');
+var wk = L.computeWeek({ service: insole, persons: 1, today: '2026-11-30', days: 7, nowMinutes: m('16:20'),
+  busyByDate: { '2026-12-01': [{ start: m('09:00'), end: m('12:00') }] }, closedDates: { '2026-12-03': true },
+  leadMinutes: 15, stepMinutes: 15, maxSlots: 16 });
+eq(wk.map(function (d) { return d.date + ' ' + (d.closed ? 'closed' : d.slots.length); }),
+  ['2026-11-30 1', '2026-12-01 6', '2026-12-02 10', '2026-12-03 closed', '2026-12-04 10', '2026-12-05 closed', '2026-12-06 closed'],
+  'week: today with lead time, booked morning, holiday, weekend closed');
+eq(wk[2].slots.map(function (x) { return x.start; }), ['09:00', '09:45', '10:30', '11:15', '13:00', '13:45', '14:30', '15:15', '16:00', '16:45'],
+  'future day: whole day from opening, all slots (max 16)');
+eq(L.dayOptions({ service: insole, persons: 1, date: '2026-12-05', dayIndex: 5, nowMinutes: 600, busy: [] }).blocks, [], 'Saturday: no opening blocks');
+eq(L.validateRequest({ lang: 'ja', service: 'insole', type: 'later', name: 'A', persons: 1, start: '10:00', date: '2026-13-01' }, cfg).error, 'bad_date', 'invalid date rejected');
 
 /* =================== backend (Code.gs) with stubs =================== */
 var TOKYO_OFFSET = 9 * 3600 * 1000;
@@ -362,11 +380,11 @@ props.CAL_ID_STUDIO = 'cal-studio';
 // --- booking ("later")
 resetBackend();
 res = post({ requestId: 'req-00000001', lang: 'de', service: 'insole', type: 'later', name: ' Müller ', persons: 2, start: '13:00' });
-eq(res, { ok: true, start: '13:00', end: '14:00', notified: true }, 'booking ok');
+eq(res, { ok: true, date: '2026-11-16', start: '13:00', end: '14:00', notified: true }, 'booking ok');
 var ev = calendars['cal-insole'].events[0];
 eq([ev.title, ev.description, ev.s.getTime() === tokyo('13:00').getTime(), ev.e.getTime() === tokyo('14:00').getTime()],
   ['👟 ZEPHI インソール｜Müller様（2名）DE', '言語: ドイツ語（DE）\n同行: 必要', true, true], 'calendar event title, description, times');
-eq(fetchCalls[0].text, '<users/all>\n*🕒 ご予約が入りました｜👟 ZEPHI インソール｜13:00–14:00*\nMüller様（2名）\n🇩🇪 ドイツ語の同行が必要です', 'booking chat message (@all first)');
+eq(fetchCalls[0].text, '<users/all>\n*🕒 ご予約が入りました｜👟 ZEPHI インソール｜本日 13:00–14:00*\nMüller様（2名）\n🇩🇪 ドイツ語の同行が必要です', 'booking chat message (@all first)');
 eq(calendars['cal-studio'].events.length, 0, 'other room untouched');
 
 eq(slotList(get({ action: 'slots', service: 'insole', persons: '1' })).slice(4, 6), ['14:00-14:45', '14:45-15:30'],
@@ -465,7 +483,7 @@ eq(fetchCalls.map(function (c) { return c.url.indexOf('/AAA/') !== -1; }), [true
 resetBackend();
 delete props.WEBHOOK_URL;
 eq(post({ lang: 'ja', service: 'studio', type: 'now', name: 'A', persons: 1 }).reason, 'notify_failed', 'now without webhook -> notify_failed');
-eq(post({ lang: 'ja', service: 'insole', type: 'later', name: 'B', persons: 1, start: '09:00' }), { ok: true, start: '09:00', end: '09:45', notified: false },
+eq(post({ lang: 'ja', service: 'insole', type: 'later', name: 'B', persons: 1, start: '09:00' }), { ok: true, date: '2026-11-16', start: '09:00', end: '09:45', notified: false },
   'later: booking stays even if the chat message fails');
 props.WEBHOOK_URL = 'https://chat.googleapis.com/v1/spaces/AAA/messages?key=k&token=t';
 webhookStatus = 500;
@@ -485,15 +503,15 @@ eq(limited, 5, 'rate limit: 30 per window');
 /* =================== ZEPHI: insoles + foot care share one calendar =================== */
 resetBackend();
 res = post({ lang: 'ja', service: 'footcare', type: 'later', name: '山田', persons: 1, start: '13:00' });
-eq(res, { ok: true, start: '13:00', end: '14:00', notified: true }, 'foot care booking: 1 hour');
+eq(res, { ok: true, date: '2026-11-16', start: '13:00', end: '14:00', notified: true }, 'foot care booking: 1 hour');
 eq([calendars['cal-insole'].events.length, calendars['cal-studio'].events.length], [1, 0], 'foot care lands in the insole calendar');
 eq(calendars['cal-insole'].events[0].title, '🦶 ZEPHI フットケア｜山田様（1名）JA', 'foot care event title');
-eq(fetchCalls[0].text.split('\n')[1], '*🕒 ご予約が入りました｜🦶 ZEPHI フットケア｜13:00–14:00*', 'foot care chat headline');
+eq(fetchCalls[0].text.split('\n')[1], '*🕒 ご予約が入りました｜🦶 ZEPHI フットケア｜本日 13:00–14:00*', 'foot care chat headline');
 eq(slotList(get({ action: 'slots', service: 'insole', persons: '1' })).slice(4, 6), ['14:00-14:45', '14:45-15:30'], 'insole slots skip the foot care appointment');
 eq(post({ lang: 'ja', service: 'insole', type: 'later', name: '佐藤', persons: 1, start: '13:15' }).reason, 'taken', 'insole cannot overlap foot care');
 eq(post({ lang: 'ja', service: 'insole', type: 'later', name: '佐藤', persons: 1, start: '14:00' }).ok, true, 'insole right after foot care');
 eq(slotList(get({ action: 'slots', service: 'footcare', persons: '1' })).slice(3, 5), ['14:45-15:45', '15:45-16:45'], 'foot care slots skip the insole appointment');
-eq(post({ lang: 'ja', service: 'footcare', type: 'later', name: '鈴木', persons: 2, start: '15:00' }), { ok: true, start: '15:00', end: '17:00', notified: true }, 'foot care 2 persons = 2 hours');
+eq(post({ lang: 'ja', service: 'footcare', type: 'later', name: '鈴木', persons: 2, start: '15:00' }), { ok: true, date: '2026-11-16', start: '15:00', end: '17:00', notified: true }, 'foot care 2 persons = 2 hours');
 
 /* =================== mentions in the chat =================== */
 resetBackend();
@@ -569,6 +587,47 @@ eq(post({ kind: 'delivery', lang: 'en', carrier: 'dhl' }).reason, 'invalid', 're
 cfg.delivery.active = true;
 delete props.WEBHOOK_URL;
 eq(post({ kind: 'delivery', lang: 'en', carrier: 'ups' }).reason, 'notify_failed', 'delivery without webhook -> notify_failed');
+
+/* =================== week endpoint and bookings on other days =================== */
+resetBackend();   // "today" in the stubs: Monday 2026-11-16, 08:00 Tokyo
+function tokyoOn(ymd, hhmm) { var p = ymd.split('-'), q = hhmm.split(':'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], +q[0], +q[1]) - TOKYO_OFFSET); }
+calendars['cal-insole'].events.push(makeEvent(tokyoOn('2026-11-17', '09:00'), tokyoOn('2026-11-17', '12:00'), false));
+var week = get({ action: 'week', service: 'insole', persons: '1' });
+eq([week.ok, week.today, week.duration, week.days.length], [true, '2026-11-16', 45, 7], 'week endpoint: 7 days from today');
+eq(week.days.map(function (d) { return d.date.slice(5) + (d.closed ? ' closed' : ' ' + d.slots.length); }),
+  ['11-16 10', '11-17 6', '11-18 10', '11-19 10', '11-20 10', '11-21 closed', '11-22 closed'], 'week: bookings per day, weekend closed');
+eq(week.days[1].slots[0].start, '13:00', 'next day: morning booked, afternoon free');
+var jsonpWeek = doGet({ parameter: { action: 'week', service: 'footcare', persons: '1', callback: 'cbw' } }).getContent();
+eq(jsonpWeek.indexOf('cbw({"ok":true') === 0, true, 'week via JSONP');
+
+res = post({ lang: 'de', service: 'insole', type: 'later', name: 'Weber', persons: 1, start: '10:30', date: '2026-11-18' });
+eq(res, { ok: true, date: '2026-11-18', start: '10:30', end: '11:15', notified: true }, 'booking on another day');
+var evFuture = calendars['cal-insole'].events[calendars['cal-insole'].events.length - 1];
+eq([evFuture.s.getTime() === tokyoOn('2026-11-18', '10:30').getTime(), evFuture.e.getTime() === tokyoOn('2026-11-18', '11:15').getTime()], [true, true],
+  'calendar event on the chosen day');
+eq(fetchCalls[0].text.split('\n')[1], '*🕒 ご予約が入りました｜👟 ZEPHI インソール｜11/18（水） 10:30–11:15*', 'chat shows the date');
+eq(get({ action: 'week', service: 'insole', persons: '1' }).days[2].slots.map(function (x) { return x.start; }).indexOf('10:30'), -1, 'booked time disappears from that day');
+eq(post({ lang: 'de', service: 'insole', type: 'later', name: 'Koch', persons: 1, start: '09:00', date: '2026-11-17' }).reason, 'taken', 'booked morning on another day -> taken');
+eq(post({ lang: 'de', service: 'insole', type: 'later', name: 'Koch', persons: 1, start: '10:00', date: '2026-11-21' }).reason, 'taken', 'Saturday -> taken');
+eq(post({ lang: 'de', service: 'insole', type: 'later', name: 'Koch', persons: 1, start: '10:00', date: '2026-11-23' }).reason, 'taken', 'day 8 (outside the week) -> taken');
+eq(post({ lang: 'de', service: 'insole', type: 'later', name: 'Koch', persons: 1, start: '10:00', date: '2026-11-15' }).reason, 'taken', 'yesterday -> taken');
+eq(post({ lang: 'de', service: 'insole', type: 'later', name: 'Koch', persons: 1, start: '09:00', date: '2026-11-20' }).ok, true, 'early slot on a future day (no lead time)');
+
+// holidays
+resetBackend();
+props.HOLIDAY_CALENDAR_ID = 'cal-holidays';
+calendars['cal-holidays'] = makeCalendar();
+calendars['cal-holidays'].events.push(makeEvent(tokyoOn('2026-11-18', '00:00'), tokyoOn('2026-11-19', '00:00'), true));
+week = get({ action: 'week', service: 'studio', persons: '1' });
+eq(week.days[2].closed, true, 'holiday from HOLIDAY_CALENDAR_ID is closed');
+eq(post({ lang: 'ja', service: 'studio', type: 'later', name: 'A', persons: 1, start: '10:00', date: '2026-11-18' }).reason, 'taken', 'no booking on a holiday');
+delete props.HOLIDAY_CALENDAR_ID;
+
+// "now" on a closed day
+resetBackend();
+currentTime = tokyoOn('2026-11-21', '10:00');   // Saturday
+eq(post({ lang: 'ja', service: 'insole', type: 'now', name: 'A', persons: 1 }).reason, 'full', 'ZEPHI now on Saturday -> book another time');
+currentTime = tokyo('08:00');
 
 print('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed) throw new Error(failed + ' test(s) failed');
