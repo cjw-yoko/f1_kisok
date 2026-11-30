@@ -43,6 +43,40 @@ var KioskLogic = (function () {
     return Math.ceil(minutes / step) * step;
   }
 
+  /* ---------- calendar dates 'YYYY-MM-DD' (pure date maths, no time zone involved) ---------- */
+
+  var YMD_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+  function ymdToUtc(ymd) {
+    var m = YMD_PATTERN.exec(ymd || '');
+    if (!m) return NaN;
+    var t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+    var d = new Date(t);
+    return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3] ? t : NaN; // rejects 2026-02-30
+  }
+
+  function isValidYmd(ymd) { return typeof ymd === 'string' && !isNaN(ymdToUtc(ymd)); }
+
+  function utcToYmd(t) {
+    var d = new Date(t);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+
+  function addDays(ymd, n) { return utcToYmd(ymdToUtc(ymd) + n * 86400000); }
+  function daysBetween(fromYmd, toYmd) { return Math.round((ymdToUtc(toYmd) - ymdToUtc(fromYmd)) / 86400000); }
+  function weekdayOf(ymd) { return new Date(ymdToUtc(ymd)).getUTCDay(); }   // 0 = Sunday
+
+  /** {y, m, d, w} of a date, e.g. for labels */
+  function dateParts(ymd) {
+    var d = new Date(ymdToUtc(ymd));
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: d.getUTCDay() };
+  }
+
+  /** Local date of a Date object as 'YYYY-MM-DD' (kiosk clock). */
+  function localYmd(date) {
+    return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
+  }
+
   /* ---------- config lookups ---------- */
 
   function isActive(item) { return !!item && item.active !== false; }
@@ -107,6 +141,11 @@ var KioskLogic = (function () {
     return service.baseMinutes + (service.extraMinutesPerPerson || 0) * (persons - 1);
   }
 
+  /** Service open on this weekday (0 = Sunday)? No openWeekdays = every day. */
+  function isOpenWeekday(service, weekday) {
+    return !service.openWeekdays || service.openWeekdays.indexOf(weekday) !== -1;
+  }
+
   /* ---------- slots ---------- */
 
   /** base interval minus busy intervals -> list of free intervals */
@@ -160,6 +199,45 @@ var KioskLogic = (function () {
     return slots.slice(0, opts.maxSlots || 8).map(function (s) {
       return { start: formatHHMM(s.start), end: formatHHMM(s.end) };
     });
+  }
+
+  /**
+   * Booking options of one day. dayIndex 0 = today (lead time and "now" apply),
+   * later days start at the opening time. Closed days (weekday, holiday) have no blocks.
+   * opts: {service, persons, date, dayIndex, nowMinutes, busy, closed, leadMinutes, stepMinutes, maxSlots}
+   */
+  function dayOptions(opts) {
+    var closed = !!opts.closed || !isOpenWeekday(opts.service, weekdayOf(opts.date));
+    return {
+      blocks: closed ? [] : opts.service.openingBlocks,
+      busy: opts.busy || [],
+      nowMinutes: opts.dayIndex === 0 ? opts.nowMinutes : -1,
+      leadMinutes: opts.dayIndex === 0 ? (opts.leadMinutes || 0) : 0,
+      stepMinutes: opts.stepMinutes,
+      durationMinutes: durationFor(opts.service, opts.persons),
+      maxSlots: opts.maxSlots,
+      closed: closed
+    };
+  }
+
+  /**
+   * Free slots for today and the following days.
+   * opts: {service, persons, today, days, nowMinutes, busyByDate: {ymd: [...]}, closedDates: {ymd: true},
+   *        leadMinutes, stepMinutes, maxSlots}
+   * -> [{date, weekday, closed, slots: [{start, end}]}]
+   */
+  function computeWeek(opts) {
+    var week = [];
+    for (var i = 0; i < opts.days; i++) {
+      var date = addDays(opts.today, i);
+      var o = dayOptions({
+        service: opts.service, persons: opts.persons, date: date, dayIndex: i, nowMinutes: opts.nowMinutes,
+        busy: (opts.busyByDate || {})[date], closed: !!(opts.closedDates || {})[date],
+        leadMinutes: opts.leadMinutes, stepMinutes: opts.stepMinutes, maxSlots: opts.maxSlots
+      });
+      week.push({ date: date, weekday: weekdayOf(date), closed: o.closed, slots: o.closed ? [] : computeFreeSlots(o) });
+    }
+    return week;
   }
 
   /**
@@ -304,6 +382,11 @@ var KioskLogic = (function () {
     if (data.type === 'later') {
       if (!isValidTime(data.start)) return { ok: false, error: 'bad_time' };
       req.start = data.start;
+      // optional booking day (default: today); the allowed range is checked by the backend
+      if (data.date !== undefined) {
+        if (!isValidYmd(data.date)) return { ok: false, error: 'bad_date' };
+        req.date = data.date;
+      }
     }
     return checkRequestId(data, req) || { ok: true, value: req };
   }
@@ -341,6 +424,13 @@ var KioskLogic = (function () {
    * Service request. req: {lang, type, name, persons, start?, end?, mode?}
    * mode (only "now" with calendar check): 'now' = served right away, 'wait' = waiting area.
    */
+  /** Japanese date for the chat: "本日" for today, otherwise e.g. "12/2（水）". */
+  function chatDateLabel(date, today, text) {
+    if (!date || date === today || !text.dateFormat) return text.dateToday || '';
+    var p = dateParts(date);
+    return fill(text.dateFormat, { m: p.m, d: p.d, w: (text.weekdays || [])[p.w] || '' });
+  }
+
   function buildChatMessage(req, service, text) {
     var values = {
       service: serviceLabel(service, text),
@@ -348,6 +438,7 @@ var KioskLogic = (function () {
       persons: req.persons,
       start: req.start,
       end: req.end,
+      date: chatDateLabel(req.date, req.today, text),
       floor: service.waitFloor
     };
     var template = req.type === 'later' ? text.later : (req.mode === 'wait' && text.wait ? text.wait : text.now);
@@ -428,6 +519,16 @@ var KioskLogic = (function () {
     formatHHMM: formatHHMM,
     isValidTime: isValidTime,
     ceilToStep: ceilToStep,
+    isValidYmd: isValidYmd,
+    addDays: addDays,
+    daysBetween: daysBetween,
+    weekdayOf: weekdayOf,
+    dateParts: dateParts,
+    localYmd: localYmd,
+    isOpenWeekday: isOpenWeekday,
+    dayOptions: dayOptions,
+    computeWeek: computeWeek,
+    chatDateLabel: chatDateLabel,
     activeServices: activeServices,
     findService: findService,
     findGroup: findGroup,

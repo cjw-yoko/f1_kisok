@@ -47,7 +47,8 @@ var KIOSK_CONFIG = {
   timeZone: 'Asia/Tokyo',  // must match appsscript.json
   slotStepMinutes: 15,     // first slot of a free interval starts on this grid (rounded up)
   slotLeadMinutes: 15,     // slots start at least this many minutes from now
-  maxSlots: 8,             // max. number of slots offered
+  maxSlots: 16,            // max. number of slots offered per day
+  bookingDays: 7,          // "later" bookings: today + the next 6 days
   nameMaxLength: 30,       // last name for service requests
   duplicateWindowSeconds: 30,  // the same request within this window is ignored
 
@@ -111,6 +112,7 @@ var KIOSK_CONFIG = {
       active: true,
       group: 'zephi',
       icon: 'insole',                         // key in icons.js (an emoji also works)
+      logo: 'icons/zephi-logo.png',           // shown on the ZEPHI choice and booking screen
       name: { ja: 'カスタムインソール', en: 'Custom Insoles', ko: '맞춤 인솔', de: 'Custom Einlegesohlen' },
       calendarProperty: 'CAL_ID_INSOLE',      // Script Property holding the calendar ID
       mentionProperty: 'MENTION_ZEPHI',
@@ -121,6 +123,7 @@ var KIOSK_CONFIG = {
         { start: '09:00', end: '12:00' },
         { start: '13:00', end: '18:00' }
       ],
+      openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
       types: ['now', 'later'],                // allowed request types
       escortLanguages: ['en', 'de'],          // languages that need an interpreter escort
       // "Request now" checks the calendar: free -> served right away; someone is being
@@ -134,6 +137,7 @@ var KIOSK_CONFIG = {
       active: true,
       group: 'zephi',
       icon: 'footcare',
+      logo: 'icons/zephi-care-logo.png',      // "ZEPHI | Care"
       name: { ja: 'フットケア', en: 'Foot Care', ko: '풋케어', de: 'Fußpflege' },
       calendarProperty: 'CAL_ID_INSOLE',      // same calendar as the insoles
       mentionProperty: 'MENTION_ZEPHI',
@@ -144,6 +148,7 @@ var KIOSK_CONFIG = {
         { start: '09:00', end: '12:00' },
         { start: '13:00', end: '18:00' }
       ],
+      openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
       types: ['now', 'later'],
       escortLanguages: ['en', 'de'],
       nowCheck: true,
@@ -164,6 +169,7 @@ var KIOSK_CONFIG = {
         { start: '09:00', end: '12:00' },
         { start: '13:00', end: '18:00' }
       ],
+      openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
       types: ['now', 'later'],
       escortLanguages: ['en', 'de']
     }
@@ -201,7 +207,10 @@ var KIOSK_CONFIG = {
   chatTextPreview: {
     everyone: '<users/all>',
     now: '*🔔 お客様がいらっしゃいました｜{service}*\n{name}様（{persons}名）',
-    later: '*🕒 ご予約が入りました｜{service}｜{start}–{end}*\n{name}様（{persons}名）',
+    later: '*🕒 ご予約が入りました｜{service}｜{date} {start}–{end}*\n{name}様（{persons}名）',
+    dateToday: '本日',
+    dateFormat: '{m}/{d}（{w}）',
+    weekdays: ['日', '月', '火', '水', '木', '金', '土'],
     nowBooked: '🗓 {start}–{end} でカレンダーに登録しました',
     wait: '*⏳ 待合室でお待ちいただいています｜{service}*\n{name}様（{persons}名）',
     waitBooked: '→ {floor}階の待合室にご案内しました。次の枠 {start}–{end} をカレンダーに登録済みです。',

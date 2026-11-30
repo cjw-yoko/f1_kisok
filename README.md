@@ -24,7 +24,8 @@ Kostenlose Kiosk-Web-App für ein iPad am Eingang (1. Stock). Besucherinnen und 
      - WYS Relation: Management Business Department · Casting Business Department · Sonstiges
 
      → **Name** (Pflicht) und **Firma** (optional) → „Anmelden“ → **„Herzlich willkommen! Bitte kommen Sie in den 3. Stock.“** Es gibt keinen Kalendereintrag.
-   - **ZEPHI:** **Einlegesohlen** (45 Min. + 15 Min. je weitere Person) oder **Fußpflege** (60 Min. je Person) → Nachname + Personenzahl → **Jetzt anfragen** oder **Für später** (freie Zeiten von heute aus dem Kalender). **Einlegesohlen und Fußpflege teilen sich einen Kalender**, weil dieselbe Person für beides zuständig ist.
+   - **ZEPHI:** **Custom Einlegesohlen** (Logo ZEPHI, 45 Min. + 15 Min. je weitere Person) oder **Fußpflege** (Logo ZEPHI | Care, 60 Min. je Person) → Nachname + Personenzahl → **Jetzt anfragen** oder **Für später**.
+     **Für später:** Oben stehen 7 Tageskarten (heute + 6 Tage, mit Wochentag, Datum, „Heute/Morgen“). Volle oder geschlossene Tage sind ausgegraut („Belegt“ bzw. „Ruhetag“). Darunter erscheinen die freien Uhrzeiten des gewählten Tages als große Buttons mit der Startzeit; die Dauer steht darüber. Ist heute nichts mehr frei, ist automatisch der nächste freie Tag gewählt, mit einem Hinweis. **Einlegesohlen und Fußpflege teilen sich einen Kalender**, weil dieselbe Person für beides zuständig ist.
      **„Jetzt anfragen“ prüft den Kalender:**
      - Raum frei und genug Zeit bis zum nächsten Termin (45 bzw. 60 Min.) → „Wir kommen gleich zu Ihnen“
      - gerade läuft eine Behandlung und das Zeitfenster direkt danach ist frei → **„Bitte nehmen Sie im Wartebereich im 2. Stock Platz“** mit voraussichtlicher Uhrzeit
@@ -42,9 +43,11 @@ Kostenlose Kiosk-Web-App für ein iPad am Eingang (1. Stock). Besucherinnen und 
   - Farben: Papierweiß `#F7F6F3`, weiße Karten mit feinen Linien, Navy `#1E2E42`, Yoko-Rot `#DE3A2C`, Bronze für kleine Überschriften mit roter Raute
   - Schriften: Shippori Mincho (japanische Überschriften), Cormorant Garamond und IBM Plex Sans (Englisch/Deutsch), Noto Serif KR (Koreanisch). Die Schriften kommen wie auf der Website von Google Fonts; ohne Internet nutzt das iPad die eingebauten Hiragino-Schriften.
   - Alle Farben stehen als Variablen oben in `style.css`.
+- **Favicon / App-Icon:** das Yoko-Zeichen (zwei rote Rauten), identisch mit dem Favicon der YOKO-Website (`favicon.svg`). Für den iPad-Home-Bildschirm als PNG auf Papierweiß (`icon-180.png`, `icon-512.png`).
 - **Logos** (Ordner `icons/`):
   - `yoko-logo.png`, `wys-logo.png`
-  - `zephi-logo.png`: der kursive ZEPHI-Schriftzug aus dem Logo-Vorschlag (PDF). Der ist allen vier Kandidaten A–D gemeinsam; sobald das Symbol entschieden ist, einfach die Datei ersetzen.
+  - `zephi-logo.png`: der kursive ZEPHI-Schriftzug aus dem Logo-Vorschlag (PDF), für die ZEPHI-Kachel und **Custom Einlegesohlen**
+  - `zephi-care-logo.png`: „ZEPHI | Care“ für die **Fußpflege** (freigestellt aus der gelieferten Grafik)
   - `studio-logo.svg`: neues Fotostudio-Logo (Blende mit rotem Kern + „PHOTO STUDIO“), auch für andere Zwecke nutzbar.
 - **Icons und Flaggen** statt Emojis: eigene minimalistische SVGs in `icons.js` (Einlegesohle, Fußpflege, Paket, Fotostudio, runde Flaggen). In `config.js` steht nur der Schlüssel (`icon: 'insole'`); ein Emoji funktioniert dort weiterhin als Notlösung. In den **Chat-Nachrichten** bleiben die Emojis, weil das Team sie dort schneller erfasst.
 
@@ -73,9 +76,7 @@ Kostenlose Kiosk-Web-App für ein iPad am Eingang (1. Stock). Besucherinnen und 
 
 **Wichtig fürs Team:** In der Google-Chat-App (Handy und PC) die Benachrichtigungen für den Space auf **„Alle“** stellen und die Chat-App-Benachrichtigungen auf dem Handy erlauben. In manchen Workspaces kann ein Space-Manager einschränken, wer `@alle` verwenden darf. Dann muss die Einstellung für Apps/Webhooks erlaubt sein.
 
-## Update auf diese Version
-
-Diese Version umfasst das neue Design im Stil der YOKO-Website, die Logos und Icons, die zeitabhängige Deutsch-Option sowie die Änderungen davor: Paketdienst-Begrüßung, 10 s Sperre und die „Jetzt“-Prüfung für ZEPHI.
+## Update auf diese Version (Logos ZEPHI / ZEPHI Care, Terminwahl über 7 Tage)
 
 **1. Apps Script (zuerst!)**: drei Dateien ersetzen, jeweils einfügen (⌘A, ⌘V) und **speichern**, bevor du die nächste kopierst:
 
@@ -92,12 +93,12 @@ pbcopy < /Users/zinuchai/Desktop/IPAD_APP/logic.js
 ```
 → in **Logic.gs**
 
-Kontrolle mit ⌘F: `bookNow_` in Code.gs, `languageAvailability` in Config.gs, `isLanguageAvailable` in Logic.gs. Danach **Bereitstellen → Bereitstellungen verwalten → ✏️ → Version: „Neue Version“ → Bereitstellen**.
+Kontrolle mit ⌘F: `handleWeek_` in Code.gs, `bookingDays` in Config.gs, `computeWeek` in Logic.gs. Danach **Bereitstellen → Bereitstellungen verwalten → ✏️ → Version: „Neue Version“ → Bereitstellen**.
+Optional: Feiertage sperren (siehe „Wie die freien Zeiten berechnet werden“).
 
-**2. GitHub:** diese Dateien hochladen → **Commit changes**:
+**2. GitHub:** hochladen → **Commit changes**:
 - `index.html`, `style.css`, `app.js`, `i18n.js`, `logic.js`, `config.js`
-- **neu:** `icons.js`
-- im Ordner `icons`: **neu** `zephi-logo.png` und `studio-logo.svg`
+- im Ordner `icons`: **neu** `zephi-care-logo.png`
 
 **3. iPad:** App schließen und neu öffnen (GitHub-Cache bis 10 Min.).
 
@@ -112,7 +113,7 @@ logic.js               Slot-Berechnung, Prüfungen, Texte – auch als „Logic.
 i18n.js                Alle UI-Texte (ja/en/ko/de)
 app.js                 UI-Steuerung: Screens, Timer, Sendesperre, API-Zugriff, Dry-Run
 manifest.webmanifest   Für „Zum Home-Bildschirm“
-icons/                 App-Icons, yoko-logo.png, wys-logo.png, zephi-logo.png, studio-logo.svg
+icons/                 favicon.svg + icon-180/512.png (Yoko-Zeichen), yoko-logo.png, wys-logo.png, zephi-logo.png, studio-logo.svg
 icons.js               Minimalistische SVG-Icons und runde Flaggen
 apps-script/Code.gs          Backend (Chat-Texte als Konstanten ganz oben)
 apps-script/appsscript.json  Zeitzone Asia/Tokyo, Berechtigungen
@@ -132,6 +133,10 @@ tests/run-tests.js     Tests für Slots, Prüfungen, Nachrichten und Backend
 - Slots liegen direkt hintereinander und beginnen auf dem nächsten 15-Minuten-Raster. Es werden höchstens 8 angeboten, nur für heute, Zeitzone Asia/Tokyo.
 - Vor jeder Buchung prüft das Backend unter Sperre erneut. Ist die Zeit inzwischen belegt, heißt es „Dieser Termin wurde gerade vergeben“, und die Liste lädt neu.
 - **„Jetzt“ bei ZEPHI** (`nowCheck: true`): Läuft gerade kein Termin, muss das Fenster *jetzt bis jetzt + Dauer* frei sein und in einem Öffnungsblock liegen. Läuft gerade ein Termin, gilt dasselbe für das Fenster *Ende des laufenden Termins bis + Dauer*. Dann wartet der Kunde im Wartebereich (`waitFloor: 2`). Ist das Fenster nicht frei, erscheint „Bitte buchen Sie eine andere Uhrzeit“. Ohne `nowCheck` (Fotostudio) bleibt „Jetzt“ eine reine Chat-Nachricht.
+- **7 Tage:** `bookingDays: 7` (heute + 6 Tage). Am heutigen Tag gelten Vorlaufzeit und aktuelle Uhrzeit, an späteren Tagen beginnen die Zeiten ab Öffnung. Pro Tag werden bis zu `maxSlots: 16` Zeiten angezeigt.
+- **Öffnungstage:** `openWeekdays: [1, 2, 3, 4, 5]` (Mo–Fr) pro Dienst. Für Samstag eine `6` ergänzen.
+- **Feiertage (optional):** In Google Calendar „Feiertage in Japan“ hinzufügen (Weitere Kalender → + → Interessante Kalender durchsuchen → Feiertage → Japan), dann in den Script Properties `HOLIDAY_CALENDAR_ID` = `ja.japanese#holiday@group.v.calendar.google.com` setzen. Tage mit einem Feiertag gelten dann als Ruhetag. Alternativ einen ganztägigen Termin „geschlossen“ in den Raumkalender eintragen.
+- **Chat:** Bei Buchungen für einen anderen Tag steht das Datum in der Nachricht, z. B. `🕒 ご予約が入りました｜👟 ZEPHI インソール｜12/2（水） 14:30–15:15`; für heute steht `本日`.
 - **Termin löschen = Slot frei:** Termin im Kalender löschen, dann ist die Zeit sofort wieder buchbar. Ein eigener Termin (z. B. „Pause“) oder ein ganztägiger Termin („geschlossen“) blockiert die Zeit.
 
 ---

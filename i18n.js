@@ -39,7 +39,7 @@ var KIOSK_I18N = {
     confirmDelivery: 'ようこそ。いつも配達ありがとうございます。',
     // services (name, persons, now / later)
     requestIntro: 'お名前（姓）と人数を入力して、ご希望をお選びください。',
-    requestIntroLater: 'お名前（姓）と人数を入力して、ご希望の時間をお選びください。',
+    requestIntroLater: 'お名前（姓）と人数を入力して、ご希望の日にちと時間をお選びください。',
     nameLabel: 'お名前（姓）',
     namePlaceholder: '例：山田 / ヤマダ / Yamada',
     peopleLabel: '人数',
@@ -49,24 +49,35 @@ var KIOSK_I18N = {
     now: '今すぐ呼ぶ',
     nowHint: 'スタッフがすぐに参ります',
     later: '後で予約する',
-    laterHint: '本日の空き時間を選ぶ',
-    slotsTitle: 'ご希望の時間をお選びください',
-    slotsIntro: function (d) { return '本日の空き時間（所要時間 約' + d + '分）'; },
+    laterHint: '日にちと時間を選ぶ',
+    slotsTitle: 'ご希望の日にちと時間をお選びください',
+    slotsIntro: function (i) { return i.day + '・所要時間 約' + i.duration + '分'; },
     slotsLoading: '空き時間を読み込んでいます…',
     slotsError: '空き時間を読み込めませんでした。',
     retry: 'もう一度読み込む',
-    slotAria: function (r) { return r + 'で予約する'; },
-    noSlots: '本日はご予約可能な時間がありません。',
+    slotAria: function (i) { return i.day + ' ' + i.range + 'で予約する'; },
+    noSlots: '1週間以内にご予約可能な時間がありません。',
     noSlotsNow: '「今すぐ呼ぶ」をご利用ください。',
     waitTitle: '待合室でお待ちください',
     confirmWait: function (w) {
       return 'ただいま他のお客様が施術中です。' + w.floor + '階の待合室でお掛けになってお待ちください。ご案内予定：' + w.range + '。';
     },
     errNowFull: 'ただいま空きがありません。別の時間をご予約ください。',
+    today: '本日',
+    tomorrow: '明日',
+    weekdaysShort: ['日', '月', '火', '水', '木', '金', '土'],
+    monthShort: function (m) { return m + '月'; },
+    dayLong: function (p) {
+      return (p.offset === 0 ? '本日 ' : p.offset === 1 ? '明日 ' : '') + p.m + '月' + p.d + '日（' + '日月火水木金土'.charAt(p.w) + '）';
+    },
+    dayClosed: '休業日',
+    dayFull: '満席',
+    todayFull: '本日はご予約可能な時間がありません。別の日をお選びください。',
+    dayPicker: '日にち',
     confirmTitle: '受付が完了しました',
     confirmNow: 'ありがとうございます。すぐにスタッフが参ります。少々お掛けになってお待ちください。',
-    confirmLater: function (r) {
-      return 'ご予約を承りました（' + r + '）。お時間になりましたら、こちらにお越しください。';
+    confirmLater: function (i) {
+      return 'ご予約を承りました（' + i.day + ' ' + i.range + '）。お時間になりましたら、こちらにお越しください。';
     },
     // errors and status
     errEmpty: 'お名前（姓）を入力してください。',
@@ -110,7 +121,7 @@ var KIOSK_I18N = {
     deliveryGreeting: 'Thank you for your hard work!',
     confirmDelivery: 'Welcome, and thank you for the delivery.',
     requestIntro: 'Please enter your last name and the number of people, then choose an option.',
-    requestIntroLater: 'Please enter your last name and the number of people, then choose a time.',
+    requestIntroLater: 'Please enter your last name and the number of people, then choose a day and time.',
     nameLabel: 'Last name',
     namePlaceholder: 'e.g. Smith',
     peopleLabel: 'Number of people',
@@ -120,24 +131,37 @@ var KIOSK_I18N = {
     now: 'Request now',
     nowHint: 'We will be right with you',
     later: 'Request for later',
-    laterHint: 'Choose a free time today',
-    slotsTitle: 'Please choose a time',
-    slotsIntro: function (d) { return 'Free times today (about ' + d + ' min)'; },
+    laterHint: 'Choose a day and time',
+    slotsTitle: 'Please choose a day and time',
+    slotsIntro: function (i) { return i.day + ' · about ' + i.duration + ' min'; },
     slotsLoading: 'Loading free times…',
     slotsError: 'Free times could not be loaded.',
     retry: 'Try again',
-    slotAria: function (r) { return 'Book ' + r; },
-    noSlots: 'There are no more free times today.',
+    slotAria: function (i) { return 'Book ' + i.day + ', ' + i.range; },
+    noSlots: 'There are no free times in the next 7 days.',
     noSlotsNow: 'Please use “Request now”.',
     waitTitle: 'Please take a seat in the waiting area',
     confirmWait: function (w) {
       return 'Another guest is being served right now. Please take a seat in the waiting area on the ' + kioskOrdinal(w.floor) + ' floor (' + w.floor + 'F). Expected time: ' + w.range + '.';
     },
     errNowFull: 'Unfortunately there is no free time right now. Please book another time.',
+    today: 'Today',
+    tomorrow: 'Tomorrow',
+    weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    monthShort: function (m) { return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]; },
+    dayLong: function (p) {
+      var mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][p.m - 1];
+      var prefix = p.offset === 0 ? 'Today, ' : p.offset === 1 ? 'Tomorrow, ' : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][p.w] + ', ';
+      return prefix + mon + ' ' + p.d;
+    },
+    dayClosed: 'Closed',
+    dayFull: 'Full',
+    todayFull: 'No more free times today. Please choose another day.',
+    dayPicker: 'Day',
     confirmTitle: 'Request sent',
     confirmNow: 'Thank you. We will be with you shortly. Please take a seat.',
-    confirmLater: function (r) {
-      return 'Your booking is confirmed (' + r + '). Please come back here at that time.';
+    confirmLater: function (i) {
+      return 'Your booking is confirmed: ' + i.day + ', ' + i.range + '. Please come back here at that time.';
     },
     errEmpty: 'Please enter your last name.',
     errTooLong: 'Please use at most 30 characters.',
@@ -180,7 +204,7 @@ var KIOSK_I18N = {
     deliveryGreeting: '수고하셨습니다!',
     confirmDelivery: '어서 오세요. 늘 배송해 주셔서 감사합니다.',
     requestIntro: '성과 인원을 입력하신 후 원하시는 방법을 선택해 주세요.',
-    requestIntroLater: '성과 인원을 입력하신 후 원하시는 시간을 선택해 주세요.',
+    requestIntroLater: '성과 인원을 입력하신 후 원하시는 날짜와 시간을 선택해 주세요.',
     nameLabel: '성',
     namePlaceholder: '예: 김',
     peopleLabel: '인원',
@@ -190,24 +214,35 @@ var KIOSK_I18N = {
     now: '지금 요청하기',
     nowHint: '직원이 곧 찾아뵙겠습니다',
     later: '나중으로 예약 요청',
-    laterHint: '오늘 가능한 시간 선택',
-    slotsTitle: '희망 시간을 선택해 주세요',
-    slotsIntro: function (d) { return '오늘 가능한 시간 (소요 시간 약 ' + d + '분)'; },
+    laterHint: '날짜와 시간 선택',
+    slotsTitle: '날짜와 시간을 선택해 주세요',
+    slotsIntro: function (i) { return i.day + ' · 소요 시간 약 ' + i.duration + '분'; },
     slotsLoading: '가능한 시간을 불러오는 중…',
     slotsError: '가능한 시간을 불러오지 못했습니다.',
     retry: '다시 불러오기',
-    slotAria: function (r) { return r + ' 예약'; },
-    noSlots: '오늘은 더 이상 예약 가능한 시간이 없습니다.',
+    slotAria: function (i) { return i.day + ' ' + i.range + ' 예약'; },
+    noSlots: '7일 이내에 예약 가능한 시간이 없습니다.',
     noSlotsNow: '‘지금 요청하기’를 이용해 주세요.',
     waitTitle: '대기실에서 기다려 주세요',
     confirmWait: function (w) {
       return '지금은 다른 고객님이 이용 중입니다. ' + w.floor + '층 대기실에서 앉아서 기다려 주세요. 예정 시간: ' + w.range + '.';
     },
     errNowFull: '지금은 빈 시간이 없습니다. 다른 시간을 예약해 주세요.',
+    today: '오늘',
+    tomorrow: '내일',
+    weekdaysShort: ['일', '월', '화', '수', '목', '금', '토'],
+    monthShort: function (m) { return m + '월'; },
+    dayLong: function (p) {
+      return (p.offset === 0 ? '오늘 ' : p.offset === 1 ? '내일 ' : '') + p.m + '월 ' + p.d + '일 (' + '일월화수목금토'.charAt(p.w) + ')';
+    },
+    dayClosed: '휴무',
+    dayFull: '마감',
+    todayFull: '오늘은 예약 가능한 시간이 없습니다. 다른 날짜를 선택해 주세요.',
+    dayPicker: '날짜',
     confirmTitle: '요청이 전달되었습니다',
     confirmNow: '감사합니다. 곧 직원이 찾아뵙겠습니다. 잠시 앉아서 기다려 주세요.',
-    confirmLater: function (r) {
-      return '예약이 완료되었습니다 (' + r + '). 해당 시간에 이곳으로 와 주세요.';
+    confirmLater: function (i) {
+      return '예약이 완료되었습니다 (' + i.day + ' ' + i.range + '). 해당 시간에 이곳으로 와 주세요.';
     },
     errEmpty: '성을 입력해 주세요.',
     errTooLong: '30자 이내로 입력해 주세요.',
@@ -250,7 +285,7 @@ var KIOSK_I18N = {
     deliveryGreeting: 'Vielen Dank für Ihre Mühe!',
     confirmDelivery: 'Herzlich willkommen und vielen Dank für die Lieferung.',
     requestIntro: 'Bitte geben Sie Ihren Nachnamen und die Anzahl der Personen ein und wählen Sie eine Option.',
-    requestIntroLater: 'Bitte geben Sie Ihren Nachnamen und die Anzahl der Personen ein und wählen Sie eine Uhrzeit.',
+    requestIntroLater: 'Bitte geben Sie Ihren Nachnamen und die Anzahl der Personen ein und wählen Sie Tag und Uhrzeit.',
     nameLabel: 'Nachname',
     namePlaceholder: 'z. B. Müller',
     peopleLabel: 'Anzahl Personen',
@@ -260,24 +295,37 @@ var KIOSK_I18N = {
     now: 'Jetzt anfragen',
     nowHint: 'Wir kommen gleich zu Ihnen',
     later: 'Für später anfragen',
-    laterHint: 'Freie Uhrzeit für heute wählen',
-    slotsTitle: 'Bitte wählen Sie eine Uhrzeit',
-    slotsIntro: function (d) { return 'Freie Zeiten für heute (Dauer ca. ' + d + ' Min.)'; },
+    laterHint: 'Tag und Uhrzeit wählen',
+    slotsTitle: 'Bitte wählen Sie Tag und Uhrzeit',
+    slotsIntro: function (i) { return i.day + ' · Dauer ca. ' + i.duration + ' Min.'; },
     slotsLoading: 'Freie Zeiten werden geladen …',
     slotsError: 'Die freien Zeiten konnten nicht geladen werden.',
     retry: 'Erneut laden',
-    slotAria: function (r) { return r + ' Uhr buchen'; },
-    noSlots: 'Heute sind keine Zeiten mehr frei.',
+    slotAria: function (i) { return i.day + ', ' + i.range + ' Uhr buchen'; },
+    noSlots: 'In den nächsten 7 Tagen sind leider keine Zeiten frei.',
     noSlotsNow: 'Bitte nutzen Sie „Jetzt anfragen“.',
     waitTitle: 'Bitte im Wartebereich Platz nehmen',
     confirmWait: function (w) {
       return 'Gerade ist noch jemand in Behandlung. Bitte nehmen Sie im Wartebereich im ' + w.floor + '. Stock (' + w.floor + 'F) Platz. Voraussichtlich: ' + w.range + ' Uhr.';
     },
     errNowFull: 'Leider ist gerade kein Termin frei. Bitte buchen Sie eine andere Uhrzeit.',
+    today: 'Heute',
+    tomorrow: 'Morgen',
+    weekdaysShort: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'],
+    monthShort: function (m) { return ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'][m - 1]; },
+    dayLong: function (p) {
+      var mon = ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sep.', 'Okt.', 'Nov.', 'Dez.'][p.m - 1];
+      var prefix = p.offset === 0 ? 'Heute, ' : p.offset === 1 ? 'Morgen, ' : ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][p.w] + '., ';
+      return prefix + p.d + '. ' + mon;
+    },
+    dayClosed: 'Ruhetag',
+    dayFull: 'Belegt',
+    todayFull: 'Heute ist leider nichts mehr frei. Bitte wählen Sie einen anderen Tag.',
+    dayPicker: 'Tag',
     confirmTitle: 'Anfrage gesendet',
     confirmNow: 'Vielen Dank, wir kommen gleich zu Ihnen. Bitte nehmen Sie kurz Platz.',
-    confirmLater: function (r) {
-      return 'Ihr Termin ist gebucht (' + r + ' Uhr). Bitte kommen Sie zu dieser Zeit wieder hierher.';
+    confirmLater: function (i) {
+      return 'Ihr Termin ist gebucht: ' + i.day + ', ' + i.range + ' Uhr. Bitte kommen Sie zu dieser Zeit wieder hierher.';
     },
     errEmpty: 'Bitte geben Sie Ihren Nachnamen ein.',
     errTooLong: 'Bitte höchstens 30 Zeichen verwenden.',

@@ -29,6 +29,8 @@
     sending: false,
     lockUntil: 0,
     slotsSeq: 0,             // ignores outdated slot responses
+    week: null,              // {today, duration, days: [{date, weekday, closed, slots}]}
+    selectedDate: null,      // chosen day in the day strip
     lastActivity: Date.now(),
     loadedAt: Date.now(),
     current: 'home'
@@ -86,6 +88,9 @@
     btnLater: $('btn-later'),
     slotPanel: $('slot-panel'),
     slotsInfo: $('slots-info'),
+    dayStrip: $('day-strip'),
+    dayHint: $('day-hint'),
+    requestLogo: $('request-logo'),
     slotsLoading: $('slots-loading'),
     slotsLoadError: $('slots-load-error'),
     btnRetry: $('btn-retry'),
@@ -239,8 +244,9 @@
   }
 
   var liveApi = {
-    slots: function (serviceId, persons) {
-      var url = cfg.appsScriptUrl + '?' + toQuery({ action: 'slots', service: serviceId, persons: persons });
+    /** Free slots for today and the next days: {ok, today, duration, days: [{date, weekday, closed, slots}]} */
+    week: function (serviceId, persons) {
+      var url = cfg.appsScriptUrl + '?' + toQuery({ action: 'week', service: serviceId, persons: persons });
       return callBackend(
         function () { return fetchJson(url, { method: 'GET' }); },
         function () { return jsonp(url); }
@@ -261,48 +267,54 @@
     }
   };
 
-  /* ----- dry run: local simulation with sample bookings (per calendar, like the backend) ----- */
+  /* ----- dry run: local simulation (per calendar and day, like the backend) ----- */
 
-  var dryBusy = {};
+  var dryBusy = {};   // calendarProperty -> { 'YYYY-MM-DD': [busy intervals] }
 
-  function dryNowMinutes() {
-    var simulated = L.parseHHMM(cfg.dryRunClock);
-    if (!isNaN(simulated)) return simulated;
-    var now = new Date();
-    return now.getHours() * 60 + now.getMinutes();
+  function dryToday() {
+    var now = kioskNow();
+    return { ymd: L.localYmd(now), nowMinutes: now.getHours() * 60 + now.getMinutes() };
   }
 
-  function dryBusyFor(service) {
+  /** Busy intervals of one calendar day; the sample bookings (dryRunBookings) are on today. */
+  function dryBusyFor(service, ymd) {
     var key = service.calendarProperty;
     if (!dryBusy[key]) {
-      dryBusy[key] = ((cfg.dryRunBookings || {})[key] || []).map(function (b) {
+      dryBusy[key] = {};
+      dryBusy[key][dryToday().ymd] = ((cfg.dryRunBookings || {})[key] || []).map(function (b) {
         return { start: L.parseHHMM(b.start), end: L.parseHHMM(b.end) };
       });
     }
-    return dryBusy[key];
+    if (!dryBusy[key][ymd]) dryBusy[key][ymd] = [];
+    return dryBusy[key][ymd];
   }
 
-  function dryOptions(service, persons) {
-    return {
-      blocks: service.openingBlocks,
-      busy: dryBusyFor(service),
-      nowMinutes: dryNowMinutes(),
-      leadMinutes: cfg.slotLeadMinutes,
-      stepMinutes: cfg.slotStepMinutes,
-      durationMinutes: L.durationFor(service, persons),
-      maxSlots: cfg.maxSlots
-    };
+  function dryDayOptions(service, persons, ymd) {
+    var today = dryToday();
+    return L.dayOptions({
+      service: service, persons: persons, date: ymd, dayIndex: L.daysBetween(today.ymd, ymd),
+      nowMinutes: today.nowMinutes, busy: dryBusyFor(service, ymd),
+      leadMinutes: cfg.slotLeadMinutes, stepMinutes: cfg.slotStepMinutes, maxSlots: cfg.maxSlots
+    });
   }
 
   var dryApi = {
-    slots: function (serviceId, persons) {
+    week: function (serviceId, persons) {
       var service = L.findService(cfg, serviceId);
       return delay(250).then(function () {
         if (!service) return { ok: false, reason: 'invalid' };
-        var opts = dryOptions(service, persons);
-        var slots = service.types.indexOf('later') !== -1 ? L.computeFreeSlots(opts) : [];
-        console.log('[DRY RUN] slots', serviceId, persons + ' persons', JSON.stringify(slots));
-        return { ok: true, duration: opts.durationMinutes, slots: slots };
+        var today = dryToday();
+        var busyByDate = {};
+        for (var i = 0; i < (cfg.bookingDays || 1); i++) {
+          var ymd = L.addDays(today.ymd, i);
+          busyByDate[ymd] = dryBusyFor(service, ymd);
+        }
+        var days = service.types.indexOf('later') === -1 ? [] : L.computeWeek({
+          service: service, persons: persons, today: today.ymd, days: cfg.bookingDays || 1, nowMinutes: today.nowMinutes,
+          busyByDate: busyByDate, leadMinutes: cfg.slotLeadMinutes, stepMinutes: cfg.slotStepMinutes, maxSlots: cfg.maxSlots
+        });
+        console.log('[DRY RUN] week', serviceId, persons + ' persons', days.map(function (d) { return d.date + ':' + d.slots.length; }).join(' '));
+        return { ok: true, today: today.ymd, duration: L.durationFor(service, persons), days: days };
       });
     },
     request: function (payload) {
@@ -311,25 +323,25 @@
         var check = L.validateRequest(payload, cfg);
         if (!check.ok) return { ok: false, reason: 'invalid', error: check.error };
         var req = check.value;
+        var today = dryToday();
+        req.today = today.ymd;
         if (req.kind === 'service' && req.type === 'later') {
           var service = L.findService(cfg, req.service);
-          var opts = dryOptions(service, req.persons);
+          req.date = req.date || today.ymd;
+          var index = L.daysBetween(today.ymd, req.date);
+          var opts = dryDayOptions(service, req.persons, req.date);
           var start = L.parseHHMM(req.start);
-          if (!L.isIntervalFree(opts, start)) return { ok: false, reason: 'taken' };
-          dryBusyFor(service).push({ start: start, end: start + opts.durationMinutes });
+          if (index < 0 || index >= (cfg.bookingDays || 1) || opts.closed || !L.isIntervalFree(opts, start)) return { ok: false, reason: 'taken' };
+          dryBusyFor(service, req.date).push({ start: start, end: start + opts.durationMinutes });
           req.end = L.formatHHMM(start + opts.durationMinutes);
-          console.log('[DRY RUN] calendar event (' + service.calendarProperty + '): ' + L.buildEventTitle(req, service, text));
+          console.log('[DRY RUN] calendar event ' + req.date + ' (' + service.calendarProperty + '): ' + L.buildEventTitle(req, service, text));
         }
         if (req.kind === 'service' && req.type === 'now' && L.findService(cfg, req.service).nowCheck) {
           var nowService = L.findService(cfg, req.service);
-          var decision = L.decideNow({
-            blocks: nowService.openingBlocks,
-            busy: dryBusyFor(nowService),
-            nowMinutes: dryNowMinutes(),
-            durationMinutes: L.durationFor(nowService, req.persons)
-          });
+          var o = dryDayOptions(nowService, req.persons, today.ymd);
+          var decision = L.decideNow({ blocks: o.blocks, busy: o.busy, nowMinutes: today.nowMinutes, durationMinutes: o.durationMinutes });
           if (decision.mode === 'full') return { ok: false, reason: 'full' };
-          dryBusyFor(nowService).push({ start: decision.start, end: decision.end });
+          dryBusyFor(nowService, today.ymd).push({ start: decision.start, end: decision.end });
           req.mode = decision.mode;
           req.start = L.formatHHMM(decision.start);
           req.end = L.formatHHMM(decision.end);
@@ -339,7 +351,7 @@
         var message = L.withMentions(L.buildRequestMessage(req, cfg, text), [text.everyone, prop ? '[@' + prop + ']' : '']);
         console.log('[DRY RUN] payload:', JSON.stringify(payload));
         console.log('[DRY RUN] chat message:\n' + message);
-        return { ok: true, mode: req.mode, start: req.start, end: req.end, preview: message };
+        return { ok: true, mode: req.mode, date: req.date, start: req.start, end: req.end, preview: message };
       });
     }
   };
@@ -489,15 +501,16 @@
     el.groupName.textContent = local(group.name);
     el.groupGrid.innerHTML = '';
     services.forEach(function (service) {
-      el.groupGrid.appendChild(button('btn-choice', [
-        iconNode(service.icon, 'choice-icon'),
+      var choice = button('btn-choice' + (service.logo ? ' btn-choice-logo' : ''), [
+        service.logo ? logoNode(service.logo, 'choice-logo') : iconNode(service.icon, 'choice-icon'),
         (function () {
           var text = span('choice-text');
           text.appendChild(span('choice-name', local(service.name)));
           text.appendChild(span('choice-sub', t('durationHint', L.durationFor(service, 1))));
           return text;
         })()
-      ], function () { selectService(service); }));
+      ], function () { selectService(service); });
+      el.groupGrid.appendChild(choice);
     });
     showScreen('group');
   }
@@ -509,10 +522,14 @@
     state.nowFull = false;
     state.people = Math.min(state.people, service.peopleMax);
     var group = service.group && L.findGroup(cfg, service.group);
+    state.week = null;
+    state.selectedDate = null;
+    el.requestLogo.hidden = !service.logo;
+    if (service.logo) { el.requestLogo.src = service.logo; el.requestLogo.alt = ''; }
     el.requestEyebrow.textContent = group && group.title ? group.title : '';
-    el.requestEyebrow.hidden = !(group && group.title);
+    el.requestEyebrow.hidden = !(group && group.title) || !!service.logo;
     el.requestTitle.textContent = '';
-    el.requestTitle.appendChild(iconNode(service.icon, 'title-icon'));
+    if (!service.logo) el.requestTitle.appendChild(iconNode(service.icon, 'title-icon'));
     el.requestTitle.appendChild(document.createTextNode(local(service.name)));
     el.btnNow.hidden = !hasType('now');
     el.btnLater.hidden = !hasType('later');
@@ -834,11 +851,14 @@
     if (remaining === 0) clearInterval(timers.lockTick);
   }
 
-  /* =================== slots =================== */
+  /* =================== day and time selection =================== */
 
   function showSlotsLoading() {
     el.slotGrid.innerHTML = '';
     el.slotGrid.hidden = true;
+    el.dayStrip.innerHTML = '';
+    el.dayHint.hidden = true;
+    el.slotsInfo.textContent = '';
     el.noSlots.hidden = true;
     el.slotsLoadError.hidden = true;
     el.slotsLoading.hidden = false;
@@ -849,11 +869,10 @@
     var seq = ++state.slotsSeq;
     var service = state.service;
     showSlotsLoading();
-    el.slotsInfo.textContent = t('slotsIntro', L.durationFor(service, state.people));
-    api.slots(service.id, state.people).then(function (res) {
+    api.week(service.id, state.people).then(function (res) {
       if (seq !== state.slotsSeq) return;
-      if (!res || !res.ok) throw new Error('slots: ' + (res && res.reason));
-      renderSlots(res);
+      if (!res || !res.ok) throw new Error('week: ' + (res && res.reason));
+      renderWeek(res);
     }).catch(function (err) {
       if (seq !== state.slotsSeq) return;
       console.error('Loading slots failed:', err);
@@ -862,18 +881,60 @@
     });
   }
 
-  function renderSlots(res) {
+  function dayInfo(day) {
+    var p = L.dateParts(day.date);
+    p.offset = L.daysBetween(state.week.today, day.date);
+    return p;
+  }
+
+  function dayLabel(day) {
+    return t('dayLong', dayInfo(day));
+  }
+
+  /** Day strip (today + the next days) and the times of the selected day. */
+  function renderWeek(res) {
+    state.week = res;
     el.slotsLoading.hidden = true;
-    el.slotsInfo.textContent = t('slotsIntro', res.duration);
-    el.slotGrid.innerHTML = '';
-    (res.slots || []).forEach(function (slot) {
-      var btn = button('btn-slot js-submit', [document.createTextNode(rangeText(slot))], function () { submitService('later', slot); });
-      btn.setAttribute('aria-label', t('slotAria', rangeText(slot)));
-      el.slotGrid.appendChild(btn);
+    var days = res.days || [];
+    var bookable = days.filter(function (d) { return d.slots.length > 0; });
+    var noneThisWeek = bookable.length === 0;
+
+    // keep the chosen day if it still has times, otherwise today, otherwise the next free day
+    var selected = days.filter(function (d) { return d.date === state.selectedDate && d.slots.length; })[0] ||
+      (days[0] && days[0].slots.length ? days[0] : bookable[0]);
+    state.selectedDate = selected ? selected.date : null;
+
+    el.dayStrip.innerHTML = '';
+    el.dayStrip.hidden = noneThisWeek;
+    var weekdays = t('weekdaysShort');
+    days.forEach(function (day) {
+      var info = dayInfo(day);
+      var available = day.slots.length > 0;
+      var sub = !available ? t(day.closed ? 'dayClosed' : 'dayFull')
+        : info.offset === 0 ? t('today') : info.offset === 1 ? t('tomorrow') : t('monthShort', info.m);
+      var chip = button('day-chip' + (day.date === state.selectedDate ? ' is-selected' : '') + (info.offset === 0 ? ' is-today' : ''), [
+        span('day-wd', weekdays[info.w]),
+        span('day-num', String(info.d)),
+        span('day-sub', sub)
+      ], function () {
+        state.selectedDate = day.date;
+        el.dayHint.hidden = true;
+        renderWeek(state.week);
+      });
+      chip.disabled = !available;
+      chip.setAttribute('aria-pressed', day.date === state.selectedDate ? 'true' : 'false');
+      chip.setAttribute('aria-label', dayLabel(day) + (available ? '' : ', ' + sub));
+      el.dayStrip.appendChild(chip);
     });
-    var none = !res.slots || res.slots.length === 0;
-    el.slotGrid.hidden = none;
-    el.noSlots.hidden = !none;
+
+    // today is full, but another day is free: say so once
+    var todayFull = days[0] && !days[0].slots.length && !noneThisWeek;
+    el.dayHint.textContent = t('todayFull');
+    el.dayHint.hidden = !todayFull || state.selectedDate !== (bookable[0] && bookable[0].date);
+
+    renderDaySlots(selected);
+
+    el.noSlots.hidden = !noneThisWeek;
     // Do not offer "now" again if it was just refused.
     var offerNow = hasType('now') && !state.nowFull;
     el.noSlotsNowText.hidden = !offerNow;
@@ -881,9 +942,21 @@
     updateLockUi();
   }
 
+  function renderDaySlots(day) {
+    el.slotGrid.innerHTML = '';
+    el.slotGrid.hidden = !day;
+    el.slotsInfo.textContent = day ? t('slotsIntro', { day: dayLabel(day), duration: state.week.duration }) : '';
+    if (!day) return;
+    day.slots.forEach(function (slot) {
+      var btn = button('btn-slot js-submit', [document.createTextNode(slot.start)], function () { submitService('later', slot, day); });
+      btn.setAttribute('aria-label', t('slotAria', { day: dayLabel(day), range: rangeText(slot) }));
+      el.slotGrid.appendChild(btn);
+    });
+  }
+
   /* =================== sending =================== */
 
-  function submitService(type, slot) {
+  function submitService(type, slot, day) {
     if (isBlocked() || !state.service) return;
     var name = readName();
     if (!name) return;
@@ -896,10 +969,13 @@
       name: name,
       persons: state.people
     };
-    if (type === 'later') payload.start = slot.start;
+    if (type === 'later') { payload.start = slot.start; payload.date = day.date; }
     var service = state.service;
+    var bookedDay = day ? dayLabel(day) : '';
     sendRequest(payload, function (res) {
-      if (type === 'later') return { title: t('confirmTitle'), text: t('confirmLater', rangeText(res.start && res.end ? res : slot)) };
+      if (type === 'later') {
+        return { title: t('confirmTitle'), text: t('confirmLater', { day: bookedDay, range: rangeText(res.start && res.end ? res : slot) }) };
+      }
       if (res.mode === 'wait') {
         return { title: t('waitTitle'), text: t('confirmWait', { floor: service.waitFloor || 2, range: rangeText(res) }) };
       }
