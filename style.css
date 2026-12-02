@@ -217,14 +217,23 @@ svg { display: block; }
 .home-sub { font-family: var(--latin); font-size: 24px; letter-spacing: .08em; color: var(--ink-2); }
 .home-sub span[lang="en"], .home-sub span[lang="de"] { font-family: var(--latin); }
 .home-sub span[lang="ko"] { font-family: var(--disp); font-size: 21px; }
+/* The four prompts, centred one below the other, after a short hairline */
 .home-prompt {
-  margin-top: 22px;
+  margin-top: 26px;
   font-size: 18px;
-  color: var(--ink-3);
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: center;
-  gap: 2px 32px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.home-prompt::before {
+  content: "";
+  width: 48px;
+  height: 1px;
+  background: var(--line-strong);
+  margin-bottom: 16px;
 }
 
 .lang-grid {
@@ -554,7 +563,6 @@ input[aria-invalid="true"] { border-color: var(--error); }
   .carrier-grid { grid-template-columns: 1fr 1fr; }
   .btn-lang { min-height: 88px; }
   .home-header h1 { font-size: 48px; }
-  .home-prompt { grid-template-columns: auto; }
   .btn-slot { font-size: 22px; }
   .btn-tile { min-height: 160px; }
   .day-strip { gap: 4px; }
