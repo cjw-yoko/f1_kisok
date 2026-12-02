@@ -70,12 +70,10 @@ var KIOSK_CONFIG = {
       name: 'Yoko Co., Ltd.',
       logo: 'icons/yoko-logo.png',
       floor: 3,                                  // "please come to the 3rd floor"
+      // Clients usually have an appointment: just a check-in with the name, no department choice
+      // (with only one entry the department screen is skipped).
       departments: [
-        { id: 'rd', name: { ja: '研究開発部（R&D）', en: 'R&D Division', ko: '연구개발부 (R&D)', de: 'Forschung & Entwicklung (R&D)' }, mentionProperty: 'MENTION_YOKO_RD' },
-        { id: 'media', name: { ja: 'メディア事業部', en: 'Media Division', ko: '미디어 사업부', de: 'Medien' }, mentionProperty: 'MENTION_YOKO_MEDIA' },
-        { id: 'distribution', name: { ja: '流通事業部', en: 'Distribution Division', ko: '유통 사업부', de: 'Vertrieb (Distribution)' }, mentionProperty: 'MENTION_YOKO_DISTRIBUTION' },
-        { id: 'ec', name: { ja: 'EC事業部', en: 'EC Business Division', ko: 'EC 사업부', de: 'E-Commerce' }, mentionProperty: 'MENTION_YOKO_EC' },
-        { id: 'other', other: true, name: { ja: 'その他', en: 'Other', ko: '기타', de: 'Sonstiges' }, mentionProperty: 'MENTION_YOKO_OTHER' }
+        { id: 'general', general: true, name: { ja: '受付', en: 'Check-in', ko: '방문 접수', de: 'Anmeldung' }, mentionProperty: 'MENTION_YOKO' }
       ]
     },
     {
@@ -232,6 +230,7 @@ var KIOSK_CONFIG = {
     escortNo: '不要',
     langName: { ja: '日本語', en: '英語', ko: '韓国語', de: 'ドイツ語' },
     visit: '*🏢 来客です｜{company}｜{department}*',
+    visitGeneral: '*🏢 来客です｜{company}*',
     visitor: '{name}様',
     visitorWithCompany: '{name}様（{company}）',
     visitOther: '⚠️ 担当部署が未定です。どなたか対応をお願いします。',

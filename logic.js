@@ -454,10 +454,11 @@ var KioskLogic = (function () {
 
   /** Visitor. req: {lang, host, department, name, company} */
   function buildVisitMessage(req, host, department, text) {
-    var lines = [fill(text.visit, {
-      company: (text.companyLabel && text.companyLabel[host.id]) || host.name,
-      department: department.name.ja
-    })];
+    // general check-in (no department choice, e.g. YOKO): headline without department
+    var company = (text.companyLabel && text.companyLabel[host.id]) || host.name;
+    var lines = [department.general && text.visitGeneral
+      ? fill(text.visitGeneral, { company: company })
+      : fill(text.visit, { company: company, department: department.name.ja })];
     lines.push(fill(req.company ? text.visitorWithCompany : text.visitor, { name: req.name, company: req.company }));
     if (text.infoNote[req.lang]) lines.push(text.infoNote[req.lang]);
     if (department.other && text.visitOther) lines.push(text.visitOther);
