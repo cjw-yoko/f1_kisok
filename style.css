@@ -217,24 +217,20 @@ svg { display: block; }
 .home-sub { font-family: var(--latin); font-size: 24px; letter-spacing: .08em; color: var(--ink-2); }
 .home-sub span[lang="en"], .home-sub span[lang="de"] { font-family: var(--latin); }
 .home-sub span[lang="ko"] { font-family: var(--disp); font-size: 21px; }
-/* The four prompts, centred one below the other, after a short hairline */
+/* The four prompts in two equal columns (ja / ko left, en / de right),
+   mirrored around a hairline exactly in the centre */
 .home-prompt {
   margin-top: 26px;
   font-size: 18px;
   line-height: 1.5;
   color: var(--ink-2);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
 }
-.home-prompt::before {
-  content: "";
-  width: 48px;
-  height: 1px;
-  background: var(--line-strong);
-  margin-bottom: 16px;
-}
+/* padding instead of row-gap, so the divider is one continuous line */
+.home-prompt span { padding-top: 3px; padding-bottom: 3px; }
+.home-prompt span:nth-child(odd) { text-align: right; padding-right: 24px; border-right: 1px solid var(--line-strong); }
+.home-prompt span:nth-child(even) { text-align: left; padding-left: 24px; }
 
 .lang-grid {
   width: 100%;
@@ -563,6 +559,8 @@ input[aria-invalid="true"] { border-color: var(--error); }
   .carrier-grid { grid-template-columns: 1fr 1fr; }
   .btn-lang { min-height: 88px; }
   .home-header h1 { font-size: 48px; }
+  .home-prompt { grid-template-columns: 1fr; }
+  .home-prompt span:nth-child(n) { text-align: center; padding: 0; border: 0; }
   .btn-slot { font-size: 22px; }
   .btn-tile { min-height: 160px; }
   .day-strip { gap: 4px; }
