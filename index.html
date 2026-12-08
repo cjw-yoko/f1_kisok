@@ -204,6 +204,15 @@
               <button type="button" id="people-more" class="btn btn-step" data-i18n-aria="peopleMore">+</button>
             </div>
           </div>
+
+          <!-- foot care: menus per person; they set the length of "now" and the free times -->
+          <div class="field care-field" id="care-field" hidden>
+            <span class="label" id="care-label" data-i18n="careLabel"></span>
+            <div id="care-tabs" class="care-tabs" role="group" data-i18n-aria="carePersons" hidden></div>
+            <div id="care-grid" class="care-grid" role="group" aria-labelledby="care-label"></div>
+            <p id="care-total" class="care-total" aria-live="polite"></p>
+            <p id="care-error" class="field-error js-error" role="alert"></p>
+          </div>
         </form>
 
         <div class="request-panel">
@@ -215,6 +224,11 @@
             <button type="button" id="btn-later" class="btn btn-secondary js-submit">
               <span class="btn-title" data-i18n="later"></span>
               <span class="btn-hint" data-i18n="laterHint"></span>
+            </button>
+            <!-- customers who booked online (or earlier on the kiosk) check in here -->
+            <button type="button" id="btn-arrived" class="btn btn-secondary btn-arrived js-submit" hidden>
+              <span class="btn-title" data-i18n="arrived"></span>
+              <span class="btn-hint" data-i18n="arrivedHint"></span>
             </button>
           </div>
 

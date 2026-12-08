@@ -406,12 +406,36 @@ input[aria-invalid="true"] { border-color: var(--error); }
 .btn-step:active:not(:disabled) { background: var(--paper-3); }
 .stepper-value { min-width: 140px; text-align: center; font-size: 26px; font-weight: 600; }
 
+/* foot care menus: one person at a time (tabs), several menus each */
+.care-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.care-tab {
+  min-height: 52px; padding: 0 18px; display: inline-flex; align-items: center; gap: 8px;
+  font-size: 18px; font-weight: 600; color: var(--ink-2);
+  background: var(--paper-2); border-color: var(--line-strong); border-radius: var(--radius-pill);
+}
+.care-tab.is-active { background: var(--navy); border-color: var(--navy); color: #fff; }
+.care-tab-mark { font-size: 16px; line-height: 1; }
+.care-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.care-chip {
+  min-height: var(--touch); padding: 10px 16px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  text-align: left; color: var(--ink); background: var(--paper-2); border-color: var(--line-strong);
+}
+.care-chip:active { background: var(--paper-3); }
+.care-chip-name { font-size: 18px; font-weight: 600; line-height: 1.25; }
+.care-chip-time { font-size: 15px; color: var(--ink-3); }
+.care-chip.is-on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.care-chip.is-on .care-chip-time { color: rgba(255, 255, 255, .78); }
+.care-total { margin-top: 10px; display: flex; flex-wrap: wrap; column-gap: 18px; row-gap: 2px; font-size: 18px; font-weight: 500; color: var(--ink-2); }
+.care-total-time { font-weight: 700; color: var(--ink); }
+.care-field .field-error { min-height: 0; }
+
 .actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 16px;
 }
 .actions .btn { min-height: 120px; border-radius: 14px; }
+.actions .btn-arrived { grid-column: 1 / -1; min-height: 88px; }
 
 .status { min-height: 1.45em; margin-top: 12px; text-align: center; color: var(--ink-3); font-weight: 500; font-size: 18px; }
 .send-error { text-align: center; }
@@ -580,6 +604,7 @@ input[aria-invalid="true"] { border-color: var(--error); }
   .btn-choice { min-height: 84px; }
   .btn-carrier { min-height: 76px; }
   .btn-slot { min-height: 64px; }
+  .care-chip { min-height: 60px; padding: 8px 14px; }
   .day-chip { min-height: 84px; }
   .home-header { margin-bottom: 20px; }
 }

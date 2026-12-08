@@ -25,6 +25,8 @@
     company: null,
     department: null,
     people: 1,
+    menus: [[]],             // foot care: chosen menu ids per person, e.g. [['hardskin','callus'], ['toenail']]
+    carePerson: 0,           // whose menus are shown (tab)
     mode: 'choose',          // request screen: 'choose' (now/later buttons) or 'slots'
     sending: false,
     lockUntil: 0,
@@ -83,9 +85,15 @@
     peopleValue: $('people-value'),
     peopleLess: $('people-less'),
     peopleMore: $('people-more'),
+    careField: $('care-field'),
+    careTabs: $('care-tabs'),
+    careGrid: $('care-grid'),
+    careTotal: $('care-total'),
+    careError: $('care-error'),
     choosePanel: $('choose-panel'),
     btnNow: $('btn-now'),
     btnLater: $('btn-later'),
+    btnArrived: $('btn-arrived'),
     slotPanel: $('slot-panel'),
     slotsInfo: $('slots-info'),
     dayStrip: $('day-strip'),
@@ -245,8 +253,10 @@
 
   var liveApi = {
     /** Free slots for today and the next days: {ok, today, duration, days: [{date, weekday, closed, slots}]} */
-    week: function (serviceId, persons) {
-      var url = cfg.appsScriptUrl + '?' + toQuery({ action: 'week', service: serviceId, persons: persons });
+    week: function (serviceId, persons, menus) {
+      var params = { action: 'week', service: serviceId, persons: persons };
+      if (menus) params.menus = menus;   // 'hardskin,callus|toenail': sets the length of the free times
+      var url = cfg.appsScriptUrl + '?' + toQuery(params);
       return callBackend(
         function () { return fetchJson(url, { method: 'GET' }); },
         function () { return jsonp(url); }
@@ -289,20 +299,23 @@
     return dryBusy[key][ymd];
   }
 
-  function dryDayOptions(service, persons, ymd) {
+  function dryDayOptions(service, persons, ymd, durationMinutes) {
     var today = dryToday();
     return L.dayOptions({
-      service: service, persons: persons, date: ymd, dayIndex: L.daysBetween(today.ymd, ymd),
+      service: service, persons: persons, date: ymd, dayIndex: L.daysBetween(today.ymd, ymd), durationMinutes: durationMinutes,
       nowMinutes: today.nowMinutes, busy: dryBusyFor(service, ymd),
       leadMinutes: cfg.slotLeadMinutes, stepMinutes: cfg.slotStepMinutes, maxSlots: cfg.maxSlots
     });
   }
 
   var dryApi = {
-    week: function (serviceId, persons) {
+    week: function (serviceId, persons, menus) {
       var service = L.findService(cfg, serviceId);
       return delay(250).then(function () {
         if (!service) return { ok: false, reason: 'invalid' };
+        var choice = menus ? L.validateMenuChoice(L.parseMenuChoice(menus), L.menusFor(cfg, serviceId), persons) : null;
+        if (choice && !choice.ok) return { ok: false, reason: 'invalid' };
+        var duration = L.bookingMinutes(cfg, service, persons, choice && choice.value);
         var today = dryToday();
         var busyByDate = {};
         for (var i = 0; i < (cfg.bookingDays || 1); i++) {
@@ -311,10 +324,11 @@
         }
         var days = service.types.indexOf('later') === -1 ? [] : L.computeWeek({
           service: service, persons: persons, today: today.ymd, days: cfg.bookingDays || 1, nowMinutes: today.nowMinutes,
-          busyByDate: busyByDate, leadMinutes: cfg.slotLeadMinutes, stepMinutes: cfg.slotStepMinutes, maxSlots: cfg.maxSlots
+          busyByDate: busyByDate, leadMinutes: cfg.slotLeadMinutes, stepMinutes: cfg.slotStepMinutes, maxSlots: cfg.maxSlots,
+          durationMinutes: duration
         });
-        console.log('[DRY RUN] week', serviceId, persons + ' persons', days.map(function (d) { return d.date + ':' + d.slots.length; }).join(' '));
-        return { ok: true, today: today.ymd, duration: L.durationFor(service, persons), days: days };
+        console.log('[DRY RUN] week', serviceId, persons + ' persons', duration + ' min', days.map(function (d) { return d.date + ':' + d.slots.length; }).join(' '));
+        return { ok: true, today: today.ymd, duration: duration, days: days };
       });
     },
     request: function (payload) {
@@ -329,7 +343,7 @@
           var service = L.findService(cfg, req.service);
           req.date = req.date || today.ymd;
           var index = L.daysBetween(today.ymd, req.date);
-          var opts = dryDayOptions(service, req.persons, req.date);
+          var opts = dryDayOptions(service, req.persons, req.date, L.bookingMinutes(cfg, service, req.persons, req.menus));
           var start = L.parseHHMM(req.start);
           if (index < 0 || index >= (cfg.bookingDays || 1) || opts.closed || !L.isIntervalFree(opts, start)) return { ok: false, reason: 'taken' };
           dryBusyFor(service, req.date).push({ start: start, end: start + opts.durationMinutes });
@@ -338,7 +352,7 @@
         }
         if (req.kind === 'service' && req.type === 'now' && L.findService(cfg, req.service).nowCheck) {
           var nowService = L.findService(cfg, req.service);
-          var o = dryDayOptions(nowService, req.persons, today.ymd);
+          var o = dryDayOptions(nowService, req.persons, today.ymd, L.bookingMinutes(cfg, nowService, req.persons, req.menus));
           var decision = L.decideNow({ blocks: o.blocks, busy: o.busy, nowMinutes: today.nowMinutes, durationMinutes: o.durationMinutes });
           if (decision.mode === 'full') return { ok: false, reason: 'full' };
           dryBusyFor(nowService, today.ymd).push({ start: decision.start, end: decision.end });
@@ -506,7 +520,7 @@
         (function () {
           var text = span('choice-text');
           text.appendChild(span('choice-name', local(service.name)));
-          text.appendChild(span('choice-sub', t('durationHint', L.durationFor(service, 1))));
+          text.appendChild(span('choice-sub', durationHintFor(service)));
           return text;
         })()
       ], function () { selectService(service); });
@@ -521,6 +535,9 @@
     state.service = service;
     state.nowFull = false;
     state.people = Math.min(state.people, service.peopleMax);
+    state.menus = [];
+    state.carePerson = 0;
+    syncMenus();
     var group = service.group && L.findGroup(cfg, service.group);
     state.week = null;
     state.selectedDate = null;
@@ -533,8 +550,10 @@
     el.requestTitle.appendChild(document.createTextNode(local(service.name)));
     el.btnNow.hidden = !hasType('now');
     el.btnLater.hidden = !hasType('later');
+    el.btnArrived.hidden = !hasType('arrival');
     clearRequestErrors();
     renderPeople();
+    renderCare();
     showScreen('request');
     // Only "later" allowed: skip the buttons and show the slots right away.
     if (!hasType('now')) enterSlotsMode(); else exitSlotsMode();
@@ -730,12 +749,15 @@
     state.company = null;
     state.department = null;
     state.people = 1;
+    state.menus = [[]];
+    state.carePerson = 0;
     state.mode = 'choose';
     el.name.value = '';
     VISIT_FIELDS.forEach(function (key) { el[key].value = ''; });
     el.deliveryCompany.value = '';
     el.deliveryOther.hidden = true;
-    [el.slotGrid, el.menuGrid, el.groupGrid, el.departmentGrid, el.carrierGrid].forEach(function (g) { g.innerHTML = ''; });
+    [el.slotGrid, el.menuGrid, el.groupGrid, el.departmentGrid, el.carrierGrid, el.careGrid, el.careTabs].forEach(function (g) { g.innerHTML = ''; });
+    el.careField.hidden = true;
     el.dryRunMessage.textContent = '';
     clearRequestErrors();
     clearVisitErrors();
@@ -775,14 +797,156 @@
     var next = state.people + delta;
     if (!state.service || next < 1 || next > state.service.peopleMax) return;
     state.people = next;
+    syncMenus();
+    if (delta > 0 && hasMenus()) state.carePerson = next - 1;   // the new person picks their care next
     renderPeople();
-    if (state.mode === 'slots') {
-      // Hide old slots immediately, reload after a short pause (several taps = one request).
-      state.slotsSeq++;
-      showSlotsLoading();
-      clearTimeout(timers.slotReload);
-      timers.slotReload = setTimeout(loadSlots, SLOT_RELOAD_DELAY_MS);
+    renderCare();
+    if (state.mode === 'slots') scheduleSlotReload();
+  }
+
+  /** Hide old slots immediately, reload after a short pause (several taps = one request). */
+  function scheduleSlotReload() {
+    state.slotsSeq++;
+    showSlotsLoading();
+    clearTimeout(timers.slotReload);
+    timers.slotReload = setTimeout(loadSlots, SLOT_RELOAD_DELAY_MS);
+  }
+
+  /* =================== foot care menus (per person; they set the length) =================== */
+
+  function serviceMenus() { return state.service ? L.menusFor(cfg, state.service.id) : []; }
+  function hasMenus() { return serviceMenus().length > 0; }
+
+  /** One menu list per person (keeps what was chosen when the number of people changes). */
+  function syncMenus() {
+    var menus = (state.menus || []).slice(0, state.people);
+    while (menus.length < state.people) menus.push([]);
+    state.menus = menus;
+    state.carePerson = Math.min(state.carePerson, state.people - 1);
+  }
+
+  function menusComplete() {
+    return !hasMenus() || state.menus.every(function (ids) { return ids.length > 0; });
+  }
+
+  /** Length of the booking in minutes (0 while a person has no menu yet). */
+  function careMinutes() {
+    if (!menusComplete()) return 0;
+    return L.bookingMinutes(cfg, state.service, state.people, hasMenus() ? state.menus : null);
+  }
+
+  /** Longer than the longest opening block: cannot be booked here. */
+  function careTooLong() {
+    var longest = Math.max.apply(null, (state.service.openingBlocks || []).map(function (b) {
+      return L.parseHHMM(b.end) - L.parseHHMM(b.start);
+    }).concat([0]));
+    return hasMenus() && careMinutes() > longest;
+  }
+
+  function menusParam() { return hasMenus() ? L.formatMenuChoice(state.menus) : ''; }
+
+  function careMenu(id) { return serviceMenus().filter(function (m) { return m.id === id; })[0]; }
+
+  /** "所要時間 約60分" or, with menus, "所要時間 30分〜" (shortest menu). */
+  function durationHintFor(service) {
+    var menus = L.menusFor(cfg, service.id).filter(function (m) { return !m.alone; });
+    if (!menus.length) return t('durationHint', L.durationFor(service, 1));
+    return t('durationFrom', Math.min.apply(null, menus.map(function (m) { return m.minutes; })));
+  }
+
+  /** Minutes shown on a menu: "+15" when it is cheaper/shorter together with another chosen menu. */
+  function careChipTime(menu, ids) {
+    var combo = Object.keys(menu.withMenu || {}).filter(function (other) { return ids.indexOf(other) !== -1; })[0];
+    return combo ? '+' + t('careMinutes', menu.withMenu[combo].minutes) : t('careMinutes', menu.minutes);
+  }
+
+  function carePriceText() {
+    var totals = L.choiceTotals(state.menus, serviceMenus());
+    if (!totals.price) return t('careOpen');
+    return t('careEstimate', t(totals.from ? 'yenFrom' : 'yen', totals.price));
+  }
+
+  function renderCare() {
+    var menus = serviceMenus();
+    el.careField.hidden = !menus.length;
+    el.careGrid.innerHTML = '';
+    el.careTabs.innerHTML = '';
+    if (!menus.length) return;
+
+    el.careTabs.hidden = state.people < 2;
+    if (state.people > 1) {
+      state.menus.forEach(function (ids, p) {
+        var active = p === state.carePerson;
+        var tab = button('care-tab' + (active ? ' is-active' : ''), [
+          ids.length ? span('care-tab-mark', '✓') : null,
+          document.createTextNode(t('carePerson', p + 1))
+        ], function () { state.carePerson = p; renderCare(); });
+        tab.setAttribute('aria-pressed', active ? 'true' : 'false');
+        el.careTabs.appendChild(tab);
+      });
     }
+
+    var ids = state.menus[state.carePerson];
+    menus.forEach(function (menu) {
+      var on = ids.indexOf(menu.id) !== -1;
+      var chip = button('care-chip' + (on ? ' is-on' : ''), [
+        span('care-chip-name', (t('careMenus') || {})[menu.id] || menu.id),
+        span('care-chip-time', careChipTime(menu, ids))
+      ], function () { toggleCare(menu.id); });
+      chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+      el.careGrid.appendChild(chip);
+    });
+
+    var minutes = careMinutes();
+    el.careTotal.innerHTML = '';
+    if (minutes) {
+      el.careTotal.appendChild(span('care-total-time', t('durationHint', minutes)));
+      el.careTotal.appendChild(span('care-total-price', carePriceText()));
+    } else {
+      el.careTotal.textContent = t('careHint');
+    }
+    el.careError.textContent = careTooLong() ? t('errCareLong') : '';
+  }
+
+  /** Several menus per person; an 'alone' menu (not sure yet) replaces the others. */
+  function toggleCare(id) {
+    var menus = serviceMenus();
+    var item = careMenu(id);
+    var p = state.carePerson;
+    if (!item || !state.menus[p]) return;
+    var on = state.menus[p].indexOf(id) === -1;
+    var ids = state.menus[p].filter(function (x) { return x !== id; });
+    if (on) {
+      if (item.alone) ids = [];
+      else ids = ids.filter(function (x) { var m = careMenu(x); return !(m && m.alone); });
+      ids.push(id);
+    }
+    state.menus[p] = menus.filter(function (m) { return ids.indexOf(m.id) !== -1; }).map(function (m) { return m.id; });
+    showErrorOn('request', '');
+    renderCare();
+    if (state.mode === 'slots') scheduleSlotReload();
+  }
+
+  /** Every person has a menu and it fits into a day; otherwise shows the error and returns false. */
+  function checkCare() {
+    if (!hasMenus()) return true;
+    var missing = -1;
+    state.menus.forEach(function (ids, p) { if (missing === -1 && !ids.length) missing = p; });
+    if (missing !== -1) {
+      state.carePerson = missing;
+      renderCare();
+      el.careError.textContent = t('errCare', { n: missing + 1, many: state.people > 1 });
+      revealCareError();
+      return false;
+    }
+    if (careTooLong()) { renderCare(); revealCareError(); return false; }
+    return true;
+  }
+
+  /** The menus sit low on the screen: bring the message into view (unless the name has an error too). */
+  function revealCareError() {
+    if (el.nameError.textContent || !el.careError.scrollIntoView) return;
+    el.careError.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
   /* =================== errors (request screen) =================== */
@@ -869,7 +1033,13 @@
     var seq = ++state.slotsSeq;
     var service = state.service;
     showSlotsLoading();
-    api.week(service.id, state.people).then(function (res) {
+    if (!menusComplete() || careTooLong()) {
+      // foot care: the free times depend on the chosen menus
+      el.slotsLoading.hidden = true;
+      el.slotsInfo.textContent = careTooLong() ? t('errCareLong') : t('slotsNeedCare');
+      return;
+    }
+    api.week(service.id, state.people, menusParam()).then(function (res) {
       if (seq !== state.slotsSeq) return;
       if (!res || !res.ok) throw new Error('week: ' + (res && res.reason));
       renderWeek(res);
@@ -959,7 +1129,8 @@
   function submitService(type, slot, day) {
     if (isBlocked() || !state.service) return;
     var name = readName();
-    if (!name) return;
+    var careOk = type === 'arrival' || checkCare();
+    if (!name || !careOk) return;
     blurActive();
     var payload = {
       requestId: newRequestId(),
@@ -970,11 +1141,15 @@
       persons: state.people
     };
     if (type === 'later') { payload.start = slot.start; payload.date = day.date; }
+    if (type !== 'arrival' && hasMenus()) payload.menus = state.menus.map(function (ids) { return ids.slice(); });
     var service = state.service;
     var bookedDay = day ? dayLabel(day) : '';
     sendRequest(payload, function (res) {
       if (type === 'later') {
         return { title: t('confirmTitle'), text: t('confirmLater', { day: bookedDay, range: rangeText(res.start && res.end ? res : slot) }) };
+      }
+      if (type === 'arrival') {
+        return { title: t('confirmTitle'), text: t('confirmArrival', service.waitFloor || 2) };
       }
       if (res.mode === 'wait') {
         return { title: t('waitTitle'), text: t('confirmWait', { floor: service.waitFloor || 2, range: rangeText(res) }) };
@@ -1109,10 +1284,13 @@
     el.peopleMore.addEventListener('click', function () { changePeople(1); });
 
     el.btnNow.addEventListener('click', function () { submitService('now'); });
+    el.btnArrived.addEventListener('click', function () { submitService('arrival'); });
     el.btnNoSlotsNow.addEventListener('click', function () { submitService('now'); });
     el.btnLater.addEventListener('click', function () {
       if (isBlocked()) return;
-      if (!readName()) return;
+      var nameOk = !!readName();
+      var careOk = checkCare();
+      if (!nameOk || !careOk) return;
       blurActive();
       showErrorOn('request', '');
       enterSlotsMode();

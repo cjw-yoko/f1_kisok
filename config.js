@@ -53,6 +53,30 @@ var KIOSK_CONFIG = {
   duplicateWindowSeconds: 30,  // the same request within this window is ignored
 
   /*
+   * Official website (ZEPHI_WEBSITE/): online reservations for services with web: true.
+   * Same calendar and same slot rules as the kiosk, but bookable further ahead and with
+   * contact details. A copy of this file lives in ZEPHI_WEBSITE/js/shared/ (sync-shared.sh).
+   */
+  web: {
+    active: true,
+    bookingDays: 31,                 // today + 30 days ("a month in advance"); the kiosk keeps bookingDays
+    slotLeadMinutes: 60,             // online bookings for today start at least 60 min from now
+    siteUrl: '',                     // e.g. 'https://zephi.jp' – needed for the cancel link in the e-mail
+    replyTo: '',                     // address customers reach when they reply to the confirmation e-mail
+    confirmationEmail: true,         // confirmation e-mail (Apps Script MailApp) in the site language
+    respectLanguageAvailability: true, // German visits only when a German speaker is in (languageAvailability)
+    siteLangs: ['ja', 'en', 'ko'],   // languages of the website itself (visit languages: ja/en/ko/de)
+    nameMaxLength: 50,               // full name
+    emailMaxLength: 254,
+    noteMaxLength: 300,
+    phoneRequiredFor: ['ja'],        // visit or site language that makes the phone number required
+    ageRanges: ['minor', '20-40', '40-60', '60+'],   // labels: CHAT_TEXT.ageLabel and the website texts
+    shoeSizeFor: ['insole'],         // services that ask for the shoe size (foot care does not)
+    shoeSizeMin: 13,                 // shoe size in cm (Japanese sizes), 0.5 steps, or 'unknown'
+    shoeSizeMax: 32
+  },
+
+  /*
    * Menu after the language selection (tiles in this order):
    *   companies (top row) -> service groups / services (middle) -> delivery (bottom, wide)
    *
@@ -117,12 +141,17 @@ var KIOSK_CONFIG = {
       baseMinutes: 45,
       extraMinutesPerPerson: 15,              // duration = base + extra * (persons - 1)
       peopleMax: 5,
+      // ZEPHI is open 10:00–18:00 (lunch break 12:00–13:00). For no lunch break use one
+      // block { start: '10:00', end: '18:00' }.
       openingBlocks: [
-        { start: '09:00', end: '12:00' },
+        { start: '10:00', end: '12:00' },
         { start: '13:00', end: '18:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
-      types: ['now', 'later'],                // allowed request types
+      // allowed request types: now = staff come right away, later = book a time,
+      // arrival = "I have a reservation" (booked online or earlier on the kiosk)
+      types: ['now', 'later', 'arrival'],
+      web: true,                              // bookable on the official website
       escortLanguages: ['en', 'de'],          // languages that need an interpreter escort
       // "Request now" checks the calendar: free -> served right away; someone is being
       // served and the next slot is free -> waiting area on waitFloor; otherwise -> book
@@ -139,18 +168,35 @@ var KIOSK_CONFIG = {
       name: { ja: 'フットケア', en: 'Foot Care', ko: '풋케어', de: 'Fußpflege' },
       calendarProperty: 'CAL_ID_INSOLE',      // same calendar as the insoles
       mentionProperty: 'MENTION_ZEPHI',
-      baseMinutes: 60,                        // one foot care appointment = 1 hour
+      baseMinutes: 60,                        // without a menu choice (e.g. "next free times"): 1 hour
       extraMinutesPerPerson: 60,              // each further person +1 hour (set 0 for a fixed hour)
       peopleMax: 3,
-      openingBlocks: [
-        { start: '09:00', end: '12:00' },
+      openingBlocks: [                        // same hours as the insoles
+        { start: '10:00', end: '12:00' },
         { start: '13:00', end: '18:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
-      types: ['now', 'later'],
+      types: ['now', 'later', 'arrival'],
+      web: true,
       escortLanguages: ['en', 'de'],
       nowCheck: true,
-      waitFloor: 2
+      waitFloor: 2,
+      /*
+       * Menus, chosen per person on the iPad and on the website (one or more each). They set the
+       * length of "now" and "later" (instead of baseMinutes/extraMinutesPerPerson):
+       * minutes = time blocked in the calendar, price = yen incl. tax (from: "from" price).
+       * withMenu: other minutes/price when booked together with that menu.
+       * alone: cannot be combined. Labels: CHAT_TEXT.menuLabel, WEB_MAIL[lang].menuLabel,
+       * i18n.js (careMenus) and the website texts.
+       */
+      menus: [
+        { id: 'ingrown', minutes: 60, price: 15000, from: true },   // first visit per toe; 8,000 from the 2nd visit
+        { id: 'hardskin', minutes: 60, price: 7400, from: true },
+        { id: 'callus', minutes: 60, price: 5800,
+          withMenu: { hardskin: { minutes: 15, price: 1650 } } },   // added to hard-skin care: +15 min / 1,650 yen
+        { id: 'toenail', minutes: 30, price: 4500, from: true },
+        { id: 'undecided', minutes: 60, price: 0, alone: true }     // advice first, price on the day
+      ]
     },
     {
       id: 'studio',
@@ -224,7 +270,7 @@ var KIOSK_CONFIG = {
       ko: '🇰🇷 韓国語のお客様（対応可能）'
     },
     eventTitle: '{tag}{service}｜{name}様（{persons}名）{langCode}',
-    eventTag: { later: '', now: '【当日】', wait: '【待合室】' },
+    eventTag: { later: '', now: '【当日】', wait: '【待合室】', web: '【WEB】' },
     eventDescription: '言語: {langName}（{langCode}）\n同行: {escort}',
     escortYes: '必要',
     escortNo: '不要',
@@ -236,6 +282,28 @@ var KIOSK_CONFIG = {
     visitOther: '⚠️ 担当部署が未定です。どなたか対応をお願いします。',
     visitFooter: '→ {floor}階へご案内しました。担当の方は対応をお願いします。',
     companyLabel: { yoko: 'YOKO', wys: 'WYS Relation' },
-    delivery: '*📦 配達業者が到着しました｜{company}*'
+    delivery: '*📦 配達業者が到着しました｜{company}*',
+    arrival: '*📅 ご予約のお客様が到着しました｜{service}*\n{name}様（{persons}名）',
+    arrivalFooter: '→ {floor}階の待合室にご案内しました。',
+    web: '*🌐 Webからご予約が入りました｜{service}｜{date} {start}–{end}*\n{name}様（{persons}名）',
+    webDetails: '年代: {age}／靴のサイズ: {shoe}',
+    webDetailsNoShoe: '年代: {age}',
+    webMenu: '希望メニュー: {menu}',
+    menuJoin: '＋',
+    menuPerson: '{n}人目 {menus}',
+    menuPersonSep: '／',
+    menuPrice: '（目安 {price}）',
+    yen: '{yen}円',
+    yenFrom: '{yen}円〜',
+    yenOpen: '料金は当日',
+    webContact: '✉️ {email}',
+    webPhone: '☎️ {phone}',
+    webNote: '📝 {note}',
+    webCancel: '*❌ Webのご予約がキャンセルされました｜{date} {start}–{end}*\n{title}',
+    webEventDescription: '言語: {langName}（{langCode}）\n同行: {escort}\n年代: {age}\n靴のサイズ: {shoe}\nメール: {email}\n電話: {phone}\n希望メニュー: {menu}\nメモ: {note}\n— Webサイトからのご予約',
+    shoeUnknown: '不明',
+    none: '—',
+    ageLabel: { minor: '19歳以下', '20-40': '20〜39歳', '40-60': '40〜59歳', '60+': '60歳以上' },
+    menuLabel: { ingrown: '巻き爪ケア', hardskin: '角質ケア', callus: 'たこ・魚の目ケア', toenail: '足爪ケア', heel: '体験角質ケア', undecided: '未定・相談したい' }
   }
 };

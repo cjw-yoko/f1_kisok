@@ -9,7 +9,8 @@ var KioskLogic = (function () {
   'use strict';
 
   var LANGS = ['ja', 'en', 'ko', 'de'];
-  var TYPES = ['now', 'later'];
+  // now = staff come right away, later = book a time, arrival = customer with a reservation checks in
+  var TYPES = ['now', 'later', 'arrival'];
   var DAY_MINUTES = 24 * 60;
   var TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
   // Letters of any script (Latin, Kanji, Kana, Hangul, ...), combining marks,
@@ -19,6 +20,12 @@ var KioskLogic = (function () {
   // but nothing that formats or mentions in Google Chat (< > * _ ~ ` @).
   var COMPANY_PATTERN = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} &'’.,\-・()（）\/]*$/u;
   var MENTION_PATTERN = /^users\/(all|\d+)$/;
+  // Website: e-mail (no characters that format or mention in Google Chat), phone, shoe size
+  var EMAIL_PATTERN = /^[^\s@<>()\[\]\\,;:"`*~]+@[^\s@<>()\[\]\\,;:"`*~_]+\.[A-Za-z]{2,}$/;
+  var PHONE_PATTERN = /^\+?[0-9][0-9 ()\-]{5,22}[0-9]$/;
+  var SHOE_PATTERN = /^\d{1,2}(\.[05])?$/;
+  var TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+  var EVENT_REF_PATTERN = /^[A-Za-z0-9_-]{8,400}$/;
 
   /* ---------- time helpers ---------- */
 
@@ -137,8 +144,152 @@ var KioskLogic = (function () {
     });
   }
 
+  /**
+   * Website: can a visit in this language take place in [startMinutes, endMinutes) on this
+   * weekday? Uses config.languageAvailability (e.g. no German speaker on weekdays 12:30–17:00).
+   */
+  function slotFitsLanguage(config, lang, weekday, startMinutes, endMinutes) {
+    var rules = config.languageAvailability && config.languageAvailability[lang];
+    if (!rules) return true;
+    return !(rules.unavailable || []).some(function (w) {
+      return (!w.days || w.days.indexOf(weekday) !== -1) &&
+        startMinutes < parseHHMM(w.end) && endMinutes > parseHHMM(w.start);
+    });
+  }
+
+  /**
+   * Website: the windows in which a visit in this language cannot take place, in the
+   * format of languageAvailability (e.g. German: [{days:[1..5], start:'12:30', end:'17:00'}]).
+   * computeWeek treats them as busy time, so the free time after such a window starts its own
+   * slot grid (German: 17:00). Empty when the language has no rules or the web check is off.
+   */
+  function languageWindows(config, lang) {
+    if (!(config.web && config.web.respectLanguageAvailability)) return [];
+    var rules = config.languageAvailability && config.languageAvailability[lang];
+    return (rules && rules.unavailable) || [];
+  }
+
+  /** Website: removes the slots a visit in this language cannot take (see slotFitsLanguage). */
+  function filterDaysForLanguage(config, lang, days) {
+    if (!(config.web && config.web.respectLanguageAvailability)) return days;
+    return (days || []).map(function (day) {
+      var weekday = weekdayOf(day.date);
+      var slots = (day.slots || []).filter(function (s) {
+        return slotFitsLanguage(config, lang, weekday, parseHHMM(s.start), parseHHMM(s.end));
+      });
+      return { date: day.date, weekday: day.weekday, closed: day.closed, slots: slots };
+    });
+  }
+
+  /** Services that can be booked on the website. */
+  function webServices(config) {
+    if (!(config.web && config.web.active)) return [];
+    return activeServices(config).filter(function (s) { return s.web && s.types.indexOf('later') !== -1; });
+  }
+
   function durationFor(service, persons) {
     return service.baseMinutes + (service.extraMinutesPerPerson || 0) * (persons - 1);
+  }
+
+  /* ---------- menus (chosen per person on the iPad and the website, e.g. foot care) ---------- */
+
+  /** Menus of a service ([] = no menu choice). */
+  function menusFor(config, serviceId) {
+    var service = findById(config.services, serviceId);
+    return (service && service.menus) || [];
+  }
+
+  /** Does the website ask for the shoe size for this service? */
+  function asksShoeSize(config, serviceId) {
+    var list = config.web && config.web.shoeSizeFor;
+    return !list || list.indexOf(serviceId) !== -1;
+  }
+
+  /** [['hardskin','callus'], ['toenail']] <-> 'hardskin,callus|toenail' (week request) */
+  function formatMenuChoice(choice) {
+    return (choice || []).map(function (ids) { return ids.join(','); }).join('|');
+  }
+  function parseMenuChoice(raw) {
+    if (typeof raw !== 'string' || !raw || raw.length > 400) return null;
+    return raw.split('|').map(function (part) { return part ? part.split(',') : []; });
+  }
+
+  /**
+   * Menus per person: an array with one non-empty list of menu ids for each person,
+   * no duplicates, 'alone' menus on their own. -> {ok, value: [[ids in config order], ...]}
+   */
+  function validateMenuChoice(choice, menus, persons) {
+    if (!Array.isArray(choice) || choice.length !== persons) return { ok: false };
+    var value = [];
+    for (var p = 0; p < choice.length; p++) {
+      var ids = choice[p];
+      if (!Array.isArray(ids) || !ids.length || ids.length > menus.length) return { ok: false };
+      var seen = {};
+      for (var i = 0; i < ids.length; i++) {
+        var m = typeof ids[i] === 'string' ? findById(menus, ids[i]) : null;
+        if (!m || seen[m.id]) return { ok: false };
+        if (m.alone && ids.length > 1) return { ok: false };
+        seen[m.id] = true;
+      }
+      value.push(menus.filter(function (x) { return seen[x.id]; }).map(function (x) { return x.id; }));
+    }
+    return { ok: true, value: value };
+  }
+
+  /** Minutes and price of one person's menus (withMenu applied). -> {minutes, price, from} */
+  function menuTotals(ids, menus) {
+    var out = { minutes: 0, price: 0, from: false };
+    (ids || []).forEach(function (id) {
+      var m = findById(menus, id);
+      if (!m) return;
+      var minutes = m.minutes, price = m.price || 0;
+      Object.keys(m.withMenu || {}).forEach(function (other) {
+        if (ids.indexOf(other) !== -1) { minutes = m.withMenu[other].minutes; price = m.withMenu[other].price; }
+      });
+      out.minutes += minutes;
+      out.price += price;
+      if (m.from || !m.price) out.from = true;
+    });
+    return out;
+  }
+
+  /** Totals of the whole booking (all persons). -> {minutes, price, from} */
+  function choiceTotals(choice, menus) {
+    var out = { minutes: 0, price: 0, from: false };
+    (choice || []).forEach(function (ids) {
+      var t = menuTotals(ids, menus);
+      out.minutes += t.minutes; out.price += t.price; out.from = out.from || t.from;
+    });
+    return out;
+  }
+
+  /**
+   * Length of a booking: the chosen menus when the service has menus,
+   * otherwise (or without a choice, e.g. "next free times") durationFor().
+   */
+  function bookingMinutes(config, service, persons, choice) {
+    var menus = menusFor(config, service.id);
+    if (!menus.length || !choice || !choice.length) return durationFor(service, persons);
+    return choiceTotals(choice, menus).minutes;
+  }
+
+  /**
+   * Menu text, e.g. "角質ケア＋たこ・魚の目ケア" or "1人目 角質ケア／2人目 足爪ケア".
+   * t: {menuLabel, menuJoin, menuPerson ('{n}…{menus}'), menuPersonSep}
+   */
+  function menuChoiceText(choice, t) {
+    var parts = (choice || []).map(function (ids) {
+      return ids.map(function (id) { return (t.menuLabel && t.menuLabel[id]) || id; }).join(t.menuJoin);
+    });
+    if (parts.length === 1) return parts[0];
+    return parts.map(function (p, i) { return fill(t.menuPerson, { n: i + 1, menus: p }); }).join(t.menuPersonSep);
+  }
+
+  /** "9,050円〜" with t: {yen, yenFrom, yenOpen} ('{yen}' = 9,050). */
+  function priceText(totals, t) {
+    if (!totals.price) return t.yenOpen;
+    var yen = String(totals.price).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return fill(totals.from ? t.yenFrom : t.yen, { yen: yen });
   }
 
   /** Service open on this weekday (0 = Sunday)? No openWeekdays = every day. */
@@ -204,7 +355,8 @@ var KioskLogic = (function () {
   /**
    * Booking options of one day. dayIndex 0 = today (lead time and "now" apply),
    * later days start at the opening time. Closed days (weekday, holiday) have no blocks.
-   * opts: {service, persons, date, dayIndex, nowMinutes, busy, closed, leadMinutes, stepMinutes, maxSlots}
+   * opts: {service, persons, date, dayIndex, nowMinutes, busy, closed, leadMinutes, stepMinutes, maxSlots,
+   *        durationMinutes (optional, e.g. the website's menu choice; default durationFor)}
    */
   function dayOptions(opts) {
     var closed = !!opts.closed || !isOpenWeekday(opts.service, weekdayOf(opts.date));
@@ -214,7 +366,7 @@ var KioskLogic = (function () {
       nowMinutes: opts.dayIndex === 0 ? opts.nowMinutes : -1,
       leadMinutes: opts.dayIndex === 0 ? (opts.leadMinutes || 0) : 0,
       stepMinutes: opts.stepMinutes,
-      durationMinutes: durationFor(opts.service, opts.persons),
+      durationMinutes: opts.durationMinutes || durationFor(opts.service, opts.persons),
       maxSlots: opts.maxSlots,
       closed: closed
     };
@@ -223,19 +375,27 @@ var KioskLogic = (function () {
   /**
    * Free slots for today and the following days.
    * opts: {service, persons, today, days, nowMinutes, busyByDate: {ymd: [...]}, closedDates: {ymd: true},
-   *        leadMinutes, stepMinutes, maxSlots}
+   *        leadMinutes, stepMinutes, maxSlots, durationMinutes (optional),
+   *        blockedWindows: [{days, start:'HH:MM', end:'HH:MM'}]  optional, counted as busy
+   *                        (website: languageWindows for the visit language)}
    * -> [{date, weekday, closed, slots: [{start, end}]}]
    */
   function computeWeek(opts) {
     var week = [];
     for (var i = 0; i < opts.days; i++) {
       var date = addDays(opts.today, i);
+      var weekday = weekdayOf(date);
+      var busy = ((opts.busyByDate || {})[date] || []).slice();
+      (opts.blockedWindows || []).forEach(function (w) {
+        if (!w.days || w.days.indexOf(weekday) !== -1) busy.push({ start: parseHHMM(w.start), end: parseHHMM(w.end) });
+      });
       var o = dayOptions({
-        service: opts.service, persons: opts.persons, date: date, dayIndex: i, nowMinutes: opts.nowMinutes,
-        busy: (opts.busyByDate || {})[date], closed: !!(opts.closedDates || {})[date],
+        service: opts.service, persons: opts.persons, durationMinutes: opts.durationMinutes,
+        date: date, dayIndex: i, nowMinutes: opts.nowMinutes,
+        busy: busy, closed: !!(opts.closedDates || {})[date],
         leadMinutes: opts.leadMinutes, stepMinutes: opts.stepMinutes, maxSlots: opts.maxSlots
       });
-      week.push({ date: date, weekday: weekdayOf(date), closed: o.closed, slots: o.closed ? [] : computeFreeSlots(o) });
+      week.push({ date: date, weekday: weekday, closed: o.closed, slots: o.closed ? [] : computeFreeSlots(o) });
     }
     return week;
   }
@@ -328,7 +488,127 @@ var KioskLogic = (function () {
     if (kind === 'visit') return validateVisitRequest(data, config);
     if (kind === 'delivery') return validateDeliveryRequest(data, config);
     if (kind === 'service') return validateServiceRequest(data, config);
+    if (kind === 'web') return validateWebRequest(data, config);
+    if (kind === 'webCancel') return validateWebCancel(data, config);
     return { ok: false, error: 'bad_kind' };
+  }
+
+  /* ---------- website reservations ---------- */
+
+  /** Free text for the chat: one line, nothing that formats or mentions (< > * _ ~ `). */
+  function cleanNote(raw) {
+    var s = String(raw == null ? '' : raw);
+    if (s.normalize) s = s.normalize('NFC');
+    return s.replace(/[\u0000-\u001F\u007F<>*_~`]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  /** Full-width digits and dashes -> ASCII ("０９０ー１２３４" -> "090-1234"). */
+  function normalizePhone(raw) {
+    var s = String(raw == null ? '' : raw);
+    if (s.normalize) s = s.normalize('NFKC');
+    return s.replace(/[ー‐‑‒–—―−]/g, '-').replace(/\s+/g, ' ').trim();
+  }
+
+  function normalizeEmail(raw) {
+    var s = String(raw == null ? '' : raw);
+    if (s.normalize) s = s.normalize('NFKC');
+    return s.trim();
+  }
+
+  /** -> { ok, value } ; value '' when empty */
+  function validateEmail(raw, maxLength) {
+    var email = normalizeEmail(raw);
+    if (!email) return { ok: false, error: 'empty' };
+    if (email.length > maxLength || !EMAIL_PATTERN.test(email)) return { ok: false, error: 'invalid' };
+    return { ok: true, value: email };
+  }
+
+  function validatePhone(raw, required) {
+    var phone = normalizePhone(raw);
+    if (!phone) return required ? { ok: false, error: 'empty' } : { ok: true, value: '' };
+    var digits = phone.replace(/\D/g, '').length;
+    if (!PHONE_PATTERN.test(phone) || digits < 7 || digits > 15) return { ok: false, error: 'invalid' };
+    return { ok: true, value: phone };
+  }
+
+  /** 'unknown' or a size in cm in 0.5 steps -> '26.5' */
+  function validateShoeSize(raw, web) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (s === 'unknown') return { ok: true, value: 'unknown' };
+    if (!SHOE_PATTERN.test(s)) return { ok: false, error: 'invalid' };
+    var n = parseFloat(s);
+    if (n < web.shoeSizeMin || n > web.shoeSizeMax) return { ok: false, error: 'invalid' };
+    return { ok: true, value: n.toFixed(1) };
+  }
+
+  /** Phone number required? Yes when the visit language or the website language is in phoneRequiredFor. */
+  function phoneRequired(config, lang, siteLang) {
+    var list = (config.web && config.web.phoneRequiredFor) || [];
+    return list.indexOf(lang) !== -1 || (siteLang !== undefined && list.indexOf(siteLang) !== -1);
+  }
+
+  /**
+   * Website reservation:
+   * {requestId, kind:'web', lang (visit language ja/en/ko/de), siteLang (ja/en/ko), service, persons,
+   *  date, start, name, age, shoe (services in shoeSizeFor), email, phone?,
+   *  menus ([[ids], ...] one list per person, services with menus), note?, consent: true, website: '' (honeypot)}
+   */
+  function validateWebRequest(data, config) {
+    var web = config.web;
+    if (!(web && web.active)) return { ok: false, error: 'bad_kind' };
+    var service = findById(webServices(config), data.service);
+    if (!service) return { ok: false, error: 'bad_service' };
+    var siteLang = data.siteLang === undefined ? data.lang : data.siteLang;
+    if ((web.siteLangs || LANGS).indexOf(siteLang) === -1) siteLang = 'en';
+    if (data.consent !== true) return { ok: false, error: 'no_consent' };
+    var persons = data.persons === undefined ? 1 : data.persons;
+    if (!isValidPersons(persons, service.peopleMax)) return { ok: false, error: 'bad_persons' };
+    if (!isValidYmd(data.date)) return { ok: false, error: 'bad_date' };
+    if (!isValidTime(data.start)) return { ok: false, error: 'bad_time' };
+    if (typeof data.name !== 'string') return { ok: false, error: 'bad_name' };
+    var name = validateName(data.name, web.nameMaxLength);
+    if (!name.ok) return { ok: false, error: 'bad_name' };
+    if ((web.ageRanges || []).indexOf(data.age) === -1) return { ok: false, error: 'bad_age' };
+    var shoe = { ok: true, value: '' };
+    if (asksShoeSize(config, service.id)) {
+      shoe = validateShoeSize(data.shoe, web);
+      if (!shoe.ok) return { ok: false, error: 'bad_shoe' };
+    }
+    var email = validateEmail(data.email, web.emailMaxLength);
+    if (!email.ok) return { ok: false, error: 'bad_email' };
+    var phone = validatePhone(data.phone, phoneRequired(config, data.lang, siteLang));
+    if (!phone.ok) return { ok: false, error: 'bad_phone' };
+    var menus = menusFor(config, service.id);
+    var choice = [];
+    if (menus.length) {
+      var raw = data.menus;
+      if (raw === undefined && typeof data.menu === 'string' && data.menu) {   // older page: one menu for everyone
+        raw = []; for (var i = 0; i < persons; i++) raw.push([data.menu]);
+      }
+      var checked = validateMenuChoice(raw, menus, persons);
+      if (!checked.ok) return { ok: false, error: 'bad_menu' };
+      choice = checked.value;
+    } else if ((data.menus !== undefined && !(Array.isArray(data.menus) && !data.menus.length)) || (data.menu !== undefined && data.menu !== '')) {
+      return { ok: false, error: 'bad_menu' };
+    }
+    var note = cleanNote(data.note);
+    if (Array.from(note).length > web.noteMaxLength) return { ok: false, error: 'bad_note' };
+    var req = {
+      kind: 'web', lang: data.lang, siteLang: siteLang, service: service.id, persons: persons,
+      date: data.date, start: data.start, name: name.value, age: data.age, shoe: shoe.value,
+      email: email.value, phone: phone.value, menus: choice, note: note,
+      bot: typeof data.website === 'string' && data.website !== ''   // honeypot field filled in
+    };
+    return checkRequestId(data, req) || { ok: true, value: req };
+  }
+
+  /** Cancel link from the confirmation e-mail: {lang, kind:'webCancel', ref, token, confirm?} */
+  function validateWebCancel(data, config) {
+    if (!(config.web && config.web.active)) return { ok: false, error: 'bad_kind' };
+    if (typeof data.ref !== 'string' || !EVENT_REF_PATTERN.test(data.ref)) return { ok: false, error: 'bad_ref' };
+    if (typeof data.token !== 'string' || !TOKEN_PATTERN.test(data.token)) return { ok: false, error: 'bad_token' };
+    var req = { kind: 'webCancel', lang: data.lang, ref: data.ref, token: data.token, confirm: data.confirm === true };
+    return checkRequestId(data, req) || { ok: true, value: req };
   }
 
   /** Visitor of one of our companies: {lang, host, department, name, company?} */
@@ -365,7 +645,11 @@ var KioskLogic = (function () {
     return checkRequestId(data, req) || { ok: true, value: req };
   }
 
-  /** {lang, service, type, name, persons, start?} */
+  /**
+   * {lang, service, type, name, persons, start?, date?, menus?}
+   * menus: [[ids], ...] one list per person for services with menus ("now" / "later");
+   * missing = the service's default length (older iPad versions).
+   */
   function validateServiceRequest(data, config) {
     var service = findService(config, data.service);
     if (!service) return { ok: false, error: 'bad_service' };
@@ -379,6 +663,13 @@ var KioskLogic = (function () {
     if (!isValidPersons(persons, service.peopleMax)) return { ok: false, error: 'bad_persons' };
 
     var req = { kind: 'service', lang: data.lang, service: service.id, type: data.type, name: name.value, persons: persons };
+    var menus = menusFor(config, service.id);
+    if (data.menus !== undefined && data.type !== 'arrival' && !(Array.isArray(data.menus) && !data.menus.length)) {
+      if (!menus.length) return { ok: false, error: 'bad_menu' };
+      var choice = validateMenuChoice(data.menus, menus, persons);
+      if (!choice.ok) return { ok: false, error: 'bad_menu' };
+      req.menus = choice.value;
+    }
     if (data.type === 'later') {
       if (!isValidTime(data.start)) return { ok: false, error: 'bad_time' };
       req.start = data.start;
@@ -431,7 +722,7 @@ var KioskLogic = (function () {
     return fill(text.dateFormat, { m: p.m, d: p.d, w: (text.weekdays || [])[p.w] || '' });
   }
 
-  function buildChatMessage(req, service, text) {
+  function buildChatMessage(req, service, text, config) {
     var values = {
       service: serviceLabel(service, text),
       name: req.name,
@@ -441,11 +732,18 @@ var KioskLogic = (function () {
       date: chatDateLabel(req.date, req.today, text),
       floor: service.waitFloor
     };
-    var template = req.type === 'later' ? text.later : (req.mode === 'wait' && text.wait ? text.wait : text.now);
+    var template = req.type === 'later' ? text.later
+      : req.type === 'arrival' ? text.arrival
+      : (req.mode === 'wait' && text.wait ? text.wait : text.now);
     var lines = [fill(template, values)];
+    if (req.menus && req.menus.length && config) {
+      lines.push(fill(text.webMenu, { menu: webMenuText(req, menusFor(config, service.id), text) }));
+    }
     var note = needsEscort(service, req.lang) ? text.escortNote[req.lang] : text.infoNote[req.lang];
     if (note) lines.push(note);
-    if (req.type !== 'later' && req.start && req.end) {
+    if (req.type === 'arrival') {
+      if (text.arrivalFooter && service.waitFloor) lines.push(fill(text.arrivalFooter, values));
+    } else if (req.type !== 'later' && req.start && req.end) {
       var booked = req.mode === 'wait' ? text.waitBooked : text.nowBooked;
       if (booked) lines.push(fill(booked, values));
     }
@@ -471,14 +769,68 @@ var KioskLogic = (function () {
     return fill(text.delivery, { company: req.company });
   }
 
+  /** Menu text with the price estimate, e.g. "角質ケア＋たこ・魚の目ケア（目安 9,050円〜）". */
+  function webMenuText(req, menus, text) {
+    if (!req.menus || !req.menus.length) return text.none;
+    return menuChoiceText(req.menus, text) + fill(text.menuPrice, { price: priceText(choiceTotals(req.menus, menus), text) });
+  }
+
+  /** Placeholder values of a website reservation (chat + calendar). */
+  function webValues(req, service, text, config) {
+    var menus = config ? menusFor(config, service.id) : [];
+    return {
+      service: serviceLabel(service, text),
+      name: req.name,
+      persons: req.persons,
+      start: req.start,
+      end: req.end,
+      date: chatDateLabel(req.date, req.today, text),
+      age: (text.ageLabel && text.ageLabel[req.age]) || req.age,
+      shoe: !req.shoe ? text.none : req.shoe === 'unknown' ? text.shoeUnknown : req.shoe + 'cm',
+      email: req.email,
+      phone: req.phone || text.none,
+      menu: webMenuText(req, menus, text),
+      note: req.note || text.none,
+      langName: text.langName[req.lang],
+      langCode: req.lang.toUpperCase(),
+      escort: needsEscort(service, req.lang) ? text.escortYes : text.escortNo
+    };
+  }
+
+  /** Website reservation. req: validated web request + {end, today} */
+  function buildWebMessage(req, service, text, config) {
+    var v = webValues(req, service, text, config);
+    var lines = [fill(text.web, v)];
+    var note = needsEscort(service, req.lang) ? text.escortNote[req.lang] : text.infoNote[req.lang];
+    if (note) lines.push(note);
+    lines.push(fill(req.shoe ? text.webDetails : text.webDetailsNoShoe, v));
+    if (req.menus && req.menus.length) lines.push(fill(text.webMenu, v));
+    lines.push(fill(text.webContact, v));
+    if (req.phone) lines.push(fill(text.webPhone, v));
+    if (req.note) lines.push(fill(text.webNote, v));
+    return lines.join('\n');
+  }
+
+  function buildWebEventDescription(req, service, text, config) {
+    return fill(text.webEventDescription, webValues(req, service, text, config));
+  }
+
+  /** Cancellation via the e-mail link. info: {date, today, start, end, title} */
+  function buildWebCancelMessage(info, text) {
+    return fill(text.webCancel, {
+      date: chatDateLabel(info.date, info.today, text), start: info.start, end: info.end, title: info.title
+    });
+  }
+
   /** Chat text for any validated request (without @mentions). */
   function buildRequestMessage(req, config, text) {
+    if (req.kind === 'web') return buildWebMessage(req, findService(config, req.service), text, config);
     if (req.kind === 'visit') {
       var host = findCompany(config, req.host);
       return buildVisitMessage(req, host, findDepartment(host, req.department), text);
     }
     if (req.kind === 'delivery') return buildDeliveryMessage(req, text);
-    return buildChatMessage(req, findService(config, req.service), text);
+    return buildChatMessage(req, findService(config, req.service), text, config);
   }
 
   /** Script Property name whose value (users/<id>) is @mentioned for this request, or null. */
@@ -494,7 +846,7 @@ var KioskLogic = (function () {
 
   /** Calendar title; {tag} marks same-day "now" / waiting-area entries. */
   function buildEventTitle(req, service, text) {
-    var tagKey = req.type === 'later' ? 'later' : (req.mode || 'now');
+    var tagKey = req.kind === 'web' ? 'web' : req.type === 'later' ? 'later' : (req.mode || 'now');
     return fill(text.eventTitle, {
       tag: (text.eventTag && text.eventTag[tagKey]) || '',
       service: serviceLabel(service, text),
@@ -504,12 +856,16 @@ var KioskLogic = (function () {
     });
   }
 
-  function buildEventDescription(req, service, text) {
-    return fill(text.eventDescription, {
+  function buildEventDescription(req, service, text, config) {
+    var out = fill(text.eventDescription, {
       langName: text.langName[req.lang],
       langCode: req.lang.toUpperCase(),
       escort: needsEscort(service, req.lang) ? text.escortYes : text.escortNo
     });
+    if (req.menus && req.menus.length && config) {
+      out += '\n' + fill(text.webMenu, { menu: webMenuText(req, menusFor(config, service.id), text) });
+    }
+    return out;
   }
 
   return {
@@ -540,6 +896,30 @@ var KioskLogic = (function () {
     deliveryActive: deliveryActive,
     findCarrier: findCarrier,
     isLanguageAvailable: isLanguageAvailable,
+    fillTemplate: fill,
+    slotFitsLanguage: slotFitsLanguage,
+    languageWindows: languageWindows,
+    filterDaysForLanguage: filterDaysForLanguage,
+    webServices: webServices,
+    cleanNote: cleanNote,
+    normalizePhone: normalizePhone,
+    validateEmail: validateEmail,
+    validatePhone: validatePhone,
+    validateShoeSize: validateShoeSize,
+    phoneRequired: phoneRequired,
+    buildWebMessage: buildWebMessage,
+    buildWebEventDescription: buildWebEventDescription,
+    menusFor: menusFor,
+    asksShoeSize: asksShoeSize,
+    formatMenuChoice: formatMenuChoice,
+    parseMenuChoice: parseMenuChoice,
+    validateMenuChoice: validateMenuChoice,
+    menuTotals: menuTotals,
+    choiceTotals: choiceTotals,
+    bookingMinutes: bookingMinutes,
+    menuChoiceText: menuChoiceText,
+    priceText: priceText,
+    buildWebCancelMessage: buildWebCancelMessage,
     durationFor: durationFor,
     subtractIntervals: subtractIntervals,
     computeFreeSlots: computeFreeSlots,
