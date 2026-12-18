@@ -203,7 +203,7 @@ svg { display: block; }
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
-.btn-lang:active:not(:disabled), .btn-tile:active, .btn-choice:active,
+.btn-lang:active:not(:disabled), .btn-tile:active:not(:disabled), .btn-choice:active,
 .btn-carrier:active:not(:disabled), .btn-slot:active:not(:disabled) {
   background: var(--paper-3);
   border-color: var(--navy);
@@ -299,6 +299,11 @@ svg { display: block; }
 .btn-tile-company .tile-name { font-family: var(--latin); font-size: 21px; font-weight: 600; letter-spacing: .06em; }
 .tile-text { display: flex; flex-direction: column; text-align: left; }
 .tile-sub { display: block; font-size: 17px; color: var(--ink-2); }
+/* Closed tile (config.tileAvailability, e.g. Yoko after 18:00): greyed out like the German button */
+.tile-note { display: block; font-size: 16px; font-weight: 500; color: var(--ink-2); }
+.btn-tile:disabled { opacity: 1; background: var(--paper-3); box-shadow: none; }
+.btn-tile:disabled .tile-logo, .btn-tile:disabled .tile-mark, .btn-tile:disabled > .tile-icon { filter: grayscale(1); opacity: .45; }
+.btn-tile:disabled .tile-name, .btn-tile:disabled .tile-title, .btn-tile:disabled .tile-sub { color: var(--ink-3); }
 
 /* ---------- choice lists: ZEPHI group, departments ---------- */
 
@@ -422,6 +427,7 @@ input[aria-invalid="true"] { border-color: var(--error); }
 }
 .care-chip:active { background: var(--paper-3); }
 .care-chip-name { font-size: 18px; font-weight: 600; line-height: 1.25; }
+.care-chip-sub { display: inline-block; }   /* “（2回目以降）” stays on one line */
 .care-chip-time { font-size: 15px; color: var(--ink-3); }
 .care-chip.is-on { background: var(--navy); border-color: var(--navy); color: #fff; }
 .care-chip.is-on .care-chip-time { color: rgba(255, 255, 255, .78); }
@@ -431,7 +437,9 @@ input[aria-invalid="true"] { border-color: var(--error); }
 
 .actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  /* Two equal columns ("now" | "later"); the arrival button spans both. auto-fit made a
+     third, empty column whenever the full-width arrival button was shown. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 .actions .btn { min-height: 120px; border-radius: 14px; }

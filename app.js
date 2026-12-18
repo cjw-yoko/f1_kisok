@@ -424,6 +424,19 @@
     return L.activeServices(cfg).filter(function (s) { return s.group === group.id; });
   }
 
+  /** Tile id for config.tileAvailability: company, group or service id, or 'delivery'. */
+  function entryId(entry) {
+    if (entry.kind === 'company') return entry.company.id;
+    if (entry.kind === 'group') return entry.group.id;
+    if (entry.kind === 'service') return entry.service.id;
+    return 'delivery';
+  }
+
+  /** false while the tile is closed (e.g. Yoko after 18:00: only ZEPHI is in). */
+  function entryOpen(entry) {
+    return L.isTileAvailable(cfg, entryId(entry), kioskNow());
+  }
+
   function openEntry(entry) {
     if (entry.kind === 'company') openDepartments(entry.company);
     else if (entry.kind === 'group') openGroup(entry.group);
@@ -437,7 +450,7 @@
     document.documentElement.lang = lang;
     applyTranslations();
     var entries = menuEntries();
-    if (entries.length === 1) openEntry(entries[0]);
+    if (entries.length === 1 && entryOpen(entries[0])) openEntry(entries[0]);
     else showMenu();
   }
 
@@ -456,18 +469,23 @@
     el.menuGrid.innerHTML = '';
     menuEntries().forEach(function (entry) {
       var tile;
+      // The time may have passed 18:00 while the menu was open: draw it again instead.
+      function tap() {
+        if (entryOpen(entry)) openEntry(entry);
+        else renderMenu();
+      }
       if (entry.kind === 'company') {
         tile = button('btn-tile btn-tile-company', [
           entry.company.logo ? logoNode(entry.company.logo, 'tile-logo') : null,
           span('tile-name', local(entry.company.name))
-        ], function () { openEntry(entry); });
+        ], tap);
       } else if (entry.kind === 'group') {
         var g = entry.group;
         tile = button('btn-tile btn-tile-brand', [
           g.logo ? logoNode(g.logo, 'tile-logo tile-logo-brand') : iconNode(g.icon || '', 'tile-icon'),
           !g.logo && g.title ? span('tile-title', g.title) : null,
           span('tile-name', local(g.name))
-        ], function () { openEntry(entry); });
+        ], tap);
         tile.setAttribute('aria-label', (g.title ? g.title + ' ' : '') + local(g.name));
       } else if (entry.kind === 'service') {
         var sv = entry.service;
@@ -481,7 +499,7 @@
               })()
             : iconNode(sv.icon, 'tile-icon'),
           span(sv.wordmark ? 'tile-name' : 'tile-title', local(sv.name))
-        ], function () { openEntry(entry); });
+        ], tap);
       } else {
         tile = button('btn-tile btn-tile-wide', [
           iconNode(cfg.delivery.icon || 'parcel', 'tile-icon'),
@@ -491,10 +509,16 @@
             text.appendChild(span('tile-sub', t('deliverySub')));
             return text;
           })()
-        ], function () { openEntry(entry); });
+        ], tap);
       }
       var icon = tile.querySelector('.tile-icon');
       if (icon) icon.setAttribute('aria-hidden', 'true');
+      if (!entryOpen(entry)) {
+        tile.disabled = true;
+        var sub = tile.querySelector('.tile-sub');   // "please tap here" (delivery) makes no sense now
+        if (sub) sub.parentNode.removeChild(sub);
+        (tile.querySelector('.tile-text') || tile).appendChild(span('tile-note', t('tileClosed')));
+      }
       el.menuGrid.appendChild(tile);
     });
     // An odd number of normal tiles: let the last one span the full row.
@@ -890,7 +914,7 @@
     menus.forEach(function (menu) {
       var on = ids.indexOf(menu.id) !== -1;
       var chip = button('care-chip' + (on ? ' is-on' : ''), [
-        span('care-chip-name', (t('careMenus') || {})[menu.id] || menu.id),
+        careChipName((t('careMenus') || {})[menu.id] || menu.id),
         span('care-chip-time', careChipTime(menu, ids))
       ], function () { toggleCare(menu.id); });
       chip.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -908,20 +932,24 @@
     el.careError.textContent = careTooLong() ? t('errCareLong') : '';
   }
 
-  /** Several menus per person; an 'alone' menu (not sure yet) replaces the others. */
+  /** Menu name on a chip; a part in brackets (“（2回目以降）”, “(follow-up)”) stays on one line,
+      so a narrow chip breaks the line only before it. */
+  function careChipName(label) {
+    var node = span('care-chip-name');
+    var i = label.search(/[（(]/);
+    if (i <= 0) { node.textContent = label; return node; }
+    node.appendChild(document.createTextNode(label.slice(0, i)));
+    node.appendChild(span('care-chip-sub', label.slice(i)));
+    return node;
+  }
+
+  /** Several menus per person; an 'alone' menu (not sure yet) replaces the others,
+      and a variant the other one (ingrown toenails: first visit / from the 2nd visit). */
   function toggleCare(id) {
-    var menus = serviceMenus();
-    var item = careMenu(id);
     var p = state.carePerson;
-    if (!item || !state.menus[p]) return;
+    if (!careMenu(id) || !state.menus[p]) return;
     var on = state.menus[p].indexOf(id) === -1;
-    var ids = state.menus[p].filter(function (x) { return x !== id; });
-    if (on) {
-      if (item.alone) ids = [];
-      else ids = ids.filter(function (x) { var m = careMenu(x); return !(m && m.alone); });
-      ids.push(id);
-    }
-    state.menus[p] = menus.filter(function (m) { return ids.indexOf(m.id) !== -1; }).map(function (m) { return m.id; });
+    state.menus[p] = L.pickMenu(state.menus[p], id, on, serviceMenus());
     showErrorOn('request', '');
     renderCare();
     if (state.mode === 'slots') scheduleSlotReload();

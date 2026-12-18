@@ -33,13 +33,29 @@ var KIOSK_CONFIG = {
   reloadAfterHours: 12,          // reload while idle to pick up new versions (0 = off)
 
   // Languages that are not offered at certain times (iPad clock). The button is greyed out.
-  // days: 0 = Sunday ... 6 = Saturday. German: the only German speaker is not available
-  // on weekdays from 12:30 to 17:00.
+  // days: 0 = Sunday ... 6 = Saturday. German: the only German speaker is in on weekdays
+  // 10:00–12:30 and 17:00–18:00 (leaves at 18:00, not in on Saturdays). en / ja / ko: always.
   languageAvailability: {
     de: {
-      unavailable: [{ days: [1, 2, 3, 4, 5], start: '12:30', end: '17:00' }],
+      unavailable: [
+        { days: [1, 2, 3, 4, 5], start: '12:30', end: '17:00' },
+        { days: [1, 2, 3, 4, 5], start: '18:00', end: '24:00' },
+        { days: [6], start: '00:00', end: '24:00' }
+      ],
       note: 'Zurzeit nicht verfügbar · bitte English wählen'
     }
+  },
+
+  // Menu tiles that are not offered at certain times (iPad clock): the tile is greyed out
+  // with the text tileClosed (i18n.js). After 18:00 on weekdays and on Saturdays only ZEPHI
+  // (insoles + foot care) is in, so Yoko, WYS, the photo studio and deliveries are closed.
+  // except: tile ids that stay open (company, group or service id, or 'delivery').
+  tileAvailability: {
+    unavailable: [
+      { days: [1, 2, 3, 4, 5], start: '18:00', end: '24:00' },
+      { days: [6], start: '00:00', end: '24:00' }
+    ],
+    except: ['zephi']
   },
 
   /* ---------- shared (frontend + backend) ---------- */
@@ -59,10 +75,10 @@ var KIOSK_CONFIG = {
    */
   web: {
     active: true,
-    bookingDays: 31,                 // today + 30 days ("a month in advance"); the kiosk keeps bookingDays
+    bookingDays: 61,                 // today + 60 days ("two months in advance"); the kiosk keeps bookingDays
     slotLeadMinutes: 60,             // online bookings for today start at least 60 min from now
-    siteUrl: '',                     // e.g. 'https://zephi.jp' – needed for the cancel link in the e-mail
-    replyTo: '',                     // address customers reach when they reply to the confirmation e-mail
+    siteUrl: 'https://zephi.jp',     // needed for the cancel link in the e-mail
+    replyTo: 'info@yoko.co.jp',      // address customers reach when they reply to the confirmation e-mail (for now: Yoko)
     confirmationEmail: true,         // confirmation e-mail (Apps Script MailApp) in the site language
     respectLanguageAvailability: true, // German visits only when a German speaker is in (languageAvailability)
     siteLangs: ['ja', 'en', 'ko'],   // languages of the website itself (visit languages: ja/en/ko/de)
@@ -141,13 +157,14 @@ var KIOSK_CONFIG = {
       baseMinutes: 45,
       extraMinutesPerPerson: 15,              // duration = base + extra * (persons - 1)
       peopleMax: 5,
-      // ZEPHI is open 10:00–18:00 (lunch break 12:00–13:00). For no lunch break use one
-      // block { start: '10:00', end: '18:00' }.
+      // ZEPHI is open 10:00–20:00 (lunch break 12:00–13:00). startsBefore: no appointment
+      // starts at 19:00 or later; one that starts before may run until 20:00.
+      // For no lunch break use one block { start: '10:00', end: '20:00', startsBefore: '19:00' }.
       openingBlocks: [
         { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '18:00' }
+        { start: '13:00', end: '20:00', startsBefore: '19:00' }
       ],
-      openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
+      openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
       // allowed request types: now = staff come right away, later = book a time,
       // arrival = "I have a reservation" (booked online or earlier on the kiosk)
       types: ['now', 'later', 'arrival'],
@@ -173,9 +190,9 @@ var KIOSK_CONFIG = {
       peopleMax: 3,
       openingBlocks: [                        // same hours as the insoles
         { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '18:00' }
+        { start: '13:00', end: '20:00', startsBefore: '19:00' }
       ],
-      openWeekdays: [1, 2, 3, 4, 5],          // 0 = Sunday ... 6 = Saturday (Mon–Fri)
+      openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
       types: ['now', 'later', 'arrival'],
       web: true,
       escortLanguages: ['en', 'de'],
@@ -186,11 +203,15 @@ var KIOSK_CONFIG = {
        * length of "now" and "later" (instead of baseMinutes/extraMinutesPerPerson):
        * minutes = time blocked in the calendar, price = yen incl. tax (from: "from" price).
        * withMenu: other minutes/price when booked together with that menu.
-       * alone: cannot be combined. Labels: CHAT_TEXT.menuLabel, WEB_MAIL[lang].menuLabel,
-       * i18n.js (careMenus) and the website texts.
+       * alone: cannot be combined.
+       * variantOf: the same treatment at another price (first visit / from the 2nd visit);
+       * a person picks one of the two, and ticking one unticks the other.
+       * Labels: CHAT_TEXT.menuLabel, WEB_MAIL[lang].menuLabel, i18n.js (careMenus)
+       * and the website texts (menus, careNotes in ZEPHI_WEBSITE/js/i18n.js).
        */
       menus: [
-        { id: 'ingrown', minutes: 60, price: 15000, from: true },   // first visit per toe; 8,000 from the 2nd visit
+        { id: 'ingrown', minutes: 60, price: 15000 },   // first visit, per toe (fixed price)
+        { id: 'ingrownRepeat', minutes: 60, price: 8000, variantOf: 'ingrown' },   // from the 2nd visit, per toe (fixed price)
         { id: 'hardskin', minutes: 60, price: 7400, from: true },
         { id: 'callus', minutes: 60, price: 5800,
           withMenu: { hardskin: { minutes: 15, price: 1650 } } },   // added to hard-skin care: +15 min / 1,650 yen
@@ -304,6 +325,6 @@ var KIOSK_CONFIG = {
     shoeUnknown: '不明',
     none: '—',
     ageLabel: { minor: '19歳以下', '20-40': '20〜39歳', '40-60': '40〜59歳', '60+': '60歳以上' },
-    menuLabel: { ingrown: '巻き爪ケア', hardskin: '角質ケア', callus: 'たこ・魚の目ケア', toenail: '足爪ケア', heel: '体験角質ケア', undecided: '未定・相談したい' }
+    menuLabel: { ingrown: '巻き爪ケア（初回）', ingrownRepeat: '巻き爪ケア（2回目以降）', hardskin: '角質ケア', callus: 'たこ・魚の目ケア', toenail: '足爪ケア', heel: '体験角質ケア', undecided: '未定・相談したい' }
   }
 };

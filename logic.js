@@ -136,10 +136,25 @@ var KioskLogic = (function () {
    */
   function isLanguageAvailable(config, lang, date) {
     var rules = config.languageAvailability && config.languageAvailability[lang];
-    if (!rules) return true;
+    return !rules || !inWindows(rules.unavailable, date);
+  }
+
+  /**
+   * false if the menu tile is closed at this moment (config.tileAvailability), e.g. Yoko
+   * after 18:00 on weekdays. id: company, group or service id, or 'delivery'.
+   * Tiles listed in except (ZEPHI) are always open. date: local time of the kiosk.
+   */
+  function isTileAvailable(config, id, date) {
+    var rules = config.tileAvailability;
+    if (!rules || (rules.except || []).indexOf(id) !== -1) return true;
+    return !inWindows(rules.unavailable, date);
+  }
+
+  /** true if date (local time) lies in one of the windows {days, start, end}. */
+  function inWindows(windows, date) {
     var day = date.getDay();
     var minutes = date.getHours() * 60 + date.getMinutes();
-    return !(rules.unavailable || []).some(function (w) {
+    return (windows || []).some(function (w) {
       return (!w.days || w.days.indexOf(day) !== -1) && minutes >= parseHHMM(w.start) && minutes < parseHHMM(w.end);
     });
   }
@@ -214,9 +229,13 @@ var KioskLogic = (function () {
     return raw.split('|').map(function (part) { return part ? part.split(',') : []; });
   }
 
+  /** A menu and its variants (variantOf: first visit / from the 2nd visit) share one family. */
+  function menuFamily(menu) { return menu.variantOf || menu.id; }
+
   /**
    * Menus per person: an array with one non-empty list of menu ids for each person,
-   * no duplicates, 'alone' menus on their own. -> {ok, value: [[ids in config order], ...]}
+   * no duplicates, 'alone' menus on their own, one variant per treatment.
+   * -> {ok, value: [[ids in config order], ...]}
    */
   function validateMenuChoice(choice, menus, persons) {
     if (!Array.isArray(choice) || choice.length !== persons) return { ok: false };
@@ -224,16 +243,34 @@ var KioskLogic = (function () {
     for (var p = 0; p < choice.length; p++) {
       var ids = choice[p];
       if (!Array.isArray(ids) || !ids.length || ids.length > menus.length) return { ok: false };
-      var seen = {};
+      var seen = {}, families = {};
       for (var i = 0; i < ids.length; i++) {
         var m = typeof ids[i] === 'string' ? findById(menus, ids[i]) : null;
-        if (!m || seen[m.id]) return { ok: false };
+        if (!m || seen[m.id] || families[menuFamily(m)]) return { ok: false };
         if (m.alone && ids.length > 1) return { ok: false };
         seen[m.id] = true;
+        families[menuFamily(m)] = true;
       }
       value.push(menus.filter(function (x) { return seen[x.id]; }).map(function (x) { return x.id; }));
     }
     return { ok: true, value: value };
+  }
+
+  /**
+   * One person's menus after ticking (on) or unticking a menu, in config order:
+   * an 'alone' menu (not sure yet) replaces the others, and a variant replaces its
+   * other variant (first visit <-> from the 2nd visit). Used on the iPad and the website.
+   */
+  function pickMenu(ids, id, on, menus) {
+    var item = findById(menus, id);
+    var keep = (ids || []).filter(function (x) {
+      if (x === id) return false;
+      if (!on || !item) return true;
+      var m = findById(menus, x);
+      return !!m && !m.alone && !item.alone && menuFamily(m) !== menuFamily(item);
+    });
+    if (on && item) keep.push(id);
+    return menus.filter(function (m) { return keep.indexOf(m.id) !== -1; }).map(function (m) { return m.id; });
   }
 
   /** Minutes and price of one person's menus (withMenu applied). -> {minutes, price, from} */
@@ -317,7 +354,8 @@ var KioskLogic = (function () {
   /**
    * Free slots of one day.
    * opts: {
-   *   blocks:      [{start:'09:00', end:'12:00'}, ...]  opening blocks
+   *   blocks:      [{start:'09:00', end:'12:00'}, ...]  opening blocks; startsBefore:'19:00' (optional):
+   *                no slot starts at that time or later (it may still run until end)
    *   busy:        [{start:600, end:645}, ...]          existing bookings (minutes)
    *   nowMinutes:  current time of day (minutes)
    *   leadMinutes, stepMinutes, durationMinutes, maxSlots
@@ -338,9 +376,10 @@ var KioskLogic = (function () {
     (opts.blocks || []).forEach(function (block) {
       var start = Math.max(parseHHMM(block.start), earliest);
       var end = parseHHMM(block.end);
+      var startLimit = lastStartOf(block);
       if (isNaN(start) || isNaN(end) || start >= end) return;
       subtractIntervals({ start: start, end: end }, busy).forEach(function (free) {
-        for (var t = ceilToStep(free.start, step); t + duration <= free.end; t += duration) {
+        for (var t = ceilToStep(free.start, step); t + duration <= free.end && t < startLimit; t += duration) {
           slots.push({ start: t, end: t + duration });
         }
       });
@@ -400,15 +439,21 @@ var KioskLogic = (function () {
     return week;
   }
 
+  /** Appointments in this block start before this minute (startsBefore, else the end of the block). */
+  function lastStartOf(block) {
+    var limit = block.startsBefore ? parseHHMM(block.startsBefore) : NaN;
+    return isNaN(limit) ? parseHHMM(block.end) : limit;
+  }
+
   /**
-   * Booking check: [start, start+duration) lies inside one opening block,
-   * does not overlap a booking and has not started yet.
+   * Booking check: [start, start+duration) lies inside one opening block and starts
+   * before its startsBefore, does not overlap a booking and has not started yet.
    */
   function isIntervalFree(opts, startMinutes) {
     var end = startMinutes + opts.durationMinutes;
     if (startMinutes < opts.nowMinutes) return false;
     var inBlock = (opts.blocks || []).some(function (b) {
-      return startMinutes >= parseHHMM(b.start) && end <= parseHHMM(b.end);
+      return startMinutes >= parseHHMM(b.start) && end <= parseHHMM(b.end) && startMinutes < lastStartOf(b);
     });
     if (!inBlock) return false;
     return !(opts.busy || []).some(function (b) { return b.start < end && b.end > startMinutes; });
@@ -896,6 +941,7 @@ var KioskLogic = (function () {
     deliveryActive: deliveryActive,
     findCarrier: findCarrier,
     isLanguageAvailable: isLanguageAvailable,
+    isTileAvailable: isTileAvailable,
     fillTemplate: fill,
     slotFitsLanguage: slotFitsLanguage,
     languageWindows: languageWindows,
@@ -914,6 +960,7 @@ var KioskLogic = (function () {
     formatMenuChoice: formatMenuChoice,
     parseMenuChoice: parseMenuChoice,
     validateMenuChoice: validateMenuChoice,
+    pickMenu: pickMenu,
     menuTotals: menuTotals,
     choiceTotals: choiceTotals,
     bookingMinutes: bookingMinutes,
