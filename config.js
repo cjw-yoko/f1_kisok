@@ -63,7 +63,7 @@ var KIOSK_CONFIG = {
   timeZone: 'Asia/Tokyo',  // must match appsscript.json
   slotStepMinutes: 15,     // first slot of a free interval starts on this grid (rounded up)
   slotLeadMinutes: 15,     // slots start at least this many minutes from now
-  maxSlots: 16,            // max. number of slots offered per day
+  maxSlots: 20,            // max. number of slots offered per day (30-min care on a free day: 17)
   bookingDays: 7,          // "later" bookings: today + the next 6 days
   nameMaxLength: 30,       // last name for service requests
   duplicateWindowSeconds: 30,  // the same request within this window is ignored
