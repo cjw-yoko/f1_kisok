@@ -354,8 +354,8 @@ var KioskLogic = (function () {
   /**
    * Free slots of one day.
    * opts: {
-   *   blocks:      [{start:'09:00', end:'12:00'}, ...]  opening blocks; startsBefore:'19:00' (optional):
-   *                no slot starts at that time or later (it may still run until end)
+   *   blocks:      [{start:'09:00', end:'12:00'}, ...]  opening blocks; lastStart:'19:00' (optional):
+   *                the last slot starts at that time at the latest (it may still run until end)
    *   busy:        [{start:600, end:645}, ...]          existing bookings (minutes)
    *   nowMinutes:  current time of day (minutes)
    *   leadMinutes, stepMinutes, durationMinutes, maxSlots
@@ -379,7 +379,7 @@ var KioskLogic = (function () {
       var startLimit = lastStartOf(block);
       if (isNaN(start) || isNaN(end) || start >= end) return;
       subtractIntervals({ start: start, end: end }, busy).forEach(function (free) {
-        for (var t = ceilToStep(free.start, step); t + duration <= free.end && t < startLimit; t += duration) {
+        for (var t = ceilToStep(free.start, step); t + duration <= free.end && t <= startLimit; t += duration) {
           slots.push({ start: t, end: t + duration });
         }
       });
@@ -439,21 +439,21 @@ var KioskLogic = (function () {
     return week;
   }
 
-  /** Appointments in this block start before this minute (startsBefore, else the end of the block). */
+  /** Latest start in this block, inclusive (lastStart, else the end of the block). */
   function lastStartOf(block) {
-    var limit = block.startsBefore ? parseHHMM(block.startsBefore) : NaN;
+    var limit = block.lastStart ? parseHHMM(block.lastStart) : NaN;
     return isNaN(limit) ? parseHHMM(block.end) : limit;
   }
 
   /**
    * Booking check: [start, start+duration) lies inside one opening block and starts
-   * before its startsBefore, does not overlap a booking and has not started yet.
+   * no later than its lastStart, does not overlap a booking and has not started yet.
    */
   function isIntervalFree(opts, startMinutes) {
     var end = startMinutes + opts.durationMinutes;
     if (startMinutes < opts.nowMinutes) return false;
     var inBlock = (opts.blocks || []).some(function (b) {
-      return startMinutes >= parseHHMM(b.start) && end <= parseHHMM(b.end) && startMinutes < lastStartOf(b);
+      return startMinutes >= parseHHMM(b.start) && end <= parseHHMM(b.end) && startMinutes <= lastStartOf(b);
     });
     if (!inBlock) return false;
     return !(opts.busy || []).some(function (b) { return b.start < end && b.end > startMinutes; });

@@ -157,12 +157,12 @@ var KIOSK_CONFIG = {
       baseMinutes: 45,
       extraMinutesPerPerson: 15,              // duration = base + extra * (persons - 1)
       peopleMax: 5,
-      // ZEPHI is open 10:00–20:00 (lunch break 12:00–13:00). startsBefore: no appointment
-      // starts at 19:00 or later; one that starts before may run until 20:00.
-      // For no lunch break use one block { start: '10:00', end: '20:00', startsBefore: '19:00' }.
+      // ZEPHI is open 10:00–20:00 (lunch break 12:00–13:00). lastStart: the last appointment
+      // starts at 19:00 at the latest (not 19:15) and may run until 20:00.
+      // For no lunch break use one block { start: '10:00', end: '20:00', lastStart: '19:00' }.
       openingBlocks: [
         { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '20:00', startsBefore: '19:00' }
+        { start: '13:00', end: '20:00', lastStart: '19:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
       // allowed request types: now = staff come right away, later = book a time,
@@ -190,7 +190,7 @@ var KIOSK_CONFIG = {
       peopleMax: 3,
       openingBlocks: [                        // same hours as the insoles
         { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '20:00', startsBefore: '19:00' }
+        { start: '13:00', end: '20:00', lastStart: '19:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
       types: ['now', 'later', 'arrival'],
