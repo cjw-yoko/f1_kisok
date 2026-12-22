@@ -157,14 +157,19 @@ var KIOSK_CONFIG = {
       baseMinutes: 45,
       extraMinutesPerPerson: 15,              // duration = base + extra * (persons - 1)
       peopleMax: 5,
-      // ZEPHI is open 10:00–20:00 (lunch break 12:00–13:00). lastStart: the last appointment
+      // ZEPHI is open 10:00–20:00 without a lunch break. lastStart: the last appointment
       // starts at 19:00 at the latest (not 19:15) and may run until 20:00.
-      // For no lunch break use one block { start: '10:00', end: '20:00', lastStart: '19:00' }.
+      // With a lunch break: two blocks, e.g. { start: '10:00', end: '12:00' } and
+      // { start: '13:00', end: '20:00', lastStart: '19:00' }.
       openingBlocks: [
-        { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '20:00', lastStart: '19:00' }
+        { start: '10:00', end: '20:00', lastStart: '19:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
+      // Japanese public holidays are closed (worked out in logic.js, nothing to enter each year).
+      // The booking screens show them in red with their name. To open on a holiday anyway,
+      // add its date, e.g. holidayOpenDates: ['2027-05-03'].
+      closedOnHolidays: true,
+      holidayOpenDates: [],
       // allowed request types: now = staff come right away, later = book a time,
       // arrival = "I have a reservation" (booked online or earlier on the kiosk)
       types: ['now', 'later', 'arrival'],
@@ -189,10 +194,11 @@ var KIOSK_CONFIG = {
       extraMinutesPerPerson: 60,              // each further person +1 hour (set 0 for a fixed hour)
       peopleMax: 3,
       openingBlocks: [                        // same hours as the insoles
-        { start: '10:00', end: '12:00' },
-        { start: '13:00', end: '20:00', lastStart: '19:00' }
+        { start: '10:00', end: '20:00', lastStart: '19:00' }
       ],
       openWeekdays: [1, 2, 3, 4, 5, 6],       // 0 = Sunday ... 6 = Saturday (Mon–Sat)
+      closedOnHolidays: true,                 // like the insoles
+      holidayOpenDates: [],
       types: ['now', 'later', 'arrival'],
       web: true,
       escortLanguages: ['en', 'de'],

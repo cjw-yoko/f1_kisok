@@ -79,6 +79,86 @@ var KioskLogic = (function () {
     return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: d.getUTCDay() };
   }
 
+  /* ---------- Japanese public holidays (国民の祝日), worked out for any year ---------- */
+
+  // Names shown in the booking screens. Keys are what holidayOf() returns.
+  var HOLIDAY_NAMES = {
+    newYear:      { ja: '元日',         en: 'New Year’s Day',           ko: '새해 첫날',   de: 'Neujahr' },
+    comingOfAge:  { ja: '成人の日',     en: 'Coming of Age Day',        ko: '성인의 날',   de: 'Tag der Volljährigkeit' },
+    foundation:   { ja: '建国記念の日', en: 'National Foundation Day',  ko: '건국기념일',  de: 'Staatsgründungstag' },
+    emperor:      { ja: '天皇誕生日',   en: 'Emperor’s Birthday',       ko: '천황탄생일',  de: 'Geburtstag des Kaisers' },
+    vernal:       { ja: '春分の日',     en: 'Vernal Equinox Day',       ko: '춘분의 날',   de: 'Frühlingsanfang' },
+    showa:        { ja: '昭和の日',     en: 'Showa Day',                ko: '쇼와의 날',   de: 'Shōwa-Tag' },
+    constitution: { ja: '憲法記念日',   en: 'Constitution Day',         ko: '헌법기념일',  de: 'Verfassungstag' },
+    greenery:     { ja: 'みどりの日',   en: 'Greenery Day',             ko: '녹색의 날',   de: 'Tag des Grüns' },
+    children:     { ja: 'こどもの日',   en: 'Children’s Day',           ko: '어린이날',    de: 'Kindertag' },
+    marine:       { ja: '海の日',       en: 'Marine Day',               ko: '바다의 날',   de: 'Tag des Meeres' },
+    mountain:     { ja: '山の日',       en: 'Mountain Day',             ko: '산의 날',     de: 'Tag der Berge' },
+    aged:         { ja: '敬老の日',     en: 'Respect for the Aged Day', ko: '경로의 날',   de: 'Seniorentag' },
+    autumnal:     { ja: '秋分の日',     en: 'Autumnal Equinox Day',     ko: '추분의 날',   de: 'Herbstanfang' },
+    sports:       { ja: 'スポーツの日', en: 'Sports Day',               ko: '스포츠의 날', de: 'Tag des Sports' },
+    culture:      { ja: '文化の日',     en: 'Culture Day',              ko: '문화의 날',   de: 'Kulturtag' },
+    labour:       { ja: '勤労感謝の日', en: 'Labour Thanksgiving Day',  ko: '근로감사의 날', de: 'Tag des Dankes für die Arbeit' },
+    substitute:   { ja: '振替休日',     en: 'Substitute holiday',       ko: '대체 휴일',   de: 'Ersatzfeiertag' },
+    bridge:       { ja: '国民の休日',   en: 'National holiday',         ko: '국민의 휴일', de: 'Brückenfeiertag' }
+  };
+  var holidayCache = {};
+
+  /**
+   * {ymd: key} of one year: fixed days, "Happy Monday" days, the equinoxes (astronomical
+   * formula, valid 1980–2099; the government confirms them each February), substitute
+   * holidays (a holiday on a Sunday moves to the next day that is not a holiday) and the
+   * day between two holidays (国民の休日, e.g. 2026-09-22).
+   */
+  function holidaysOfYear(y) {
+    if (holidayCache[y]) return holidayCache[y];
+    var list = {};
+    function on(m, d, key) { list[y + '-' + pad2(m) + '-' + pad2(d)] = key; }
+    function monday(m, n, key) {        // n-th Monday of month m
+      var first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+      on(m, 1 + (8 - first) % 7 + (n - 1) * 7, key);
+    }
+    var k = y - 1980, leap = Math.floor(k / 4);
+    on(1, 1, 'newYear');       monday(1, 2, 'comingOfAge');
+    on(2, 11, 'foundation');   on(2, 23, 'emperor');
+    on(3, Math.floor(20.8431 + 0.242194 * k - leap), 'vernal');
+    on(4, 29, 'showa');        on(5, 3, 'constitution');  on(5, 4, 'greenery');  on(5, 5, 'children');
+    monday(7, 3, 'marine');    on(8, 11, 'mountain');     monday(9, 3, 'aged');
+    on(9, Math.floor(23.2488 + 0.242194 * k - leap), 'autumnal');
+    monday(10, 2, 'sports');   on(11, 3, 'culture');      on(11, 23, 'labour');
+    var base = Object.keys(list);
+    base.forEach(function (ymd) {
+      var mid = addDays(ymd, 1);
+      if (!list[mid] && list[addDays(ymd, 2)] && weekdayOf(mid) !== 0) list[mid] = 'bridge';
+    });
+    base.forEach(function (ymd) {
+      if (weekdayOf(ymd) !== 0) return;
+      var next = addDays(ymd, 1);
+      while (list[next]) next = addDays(next, 1);
+      list[next] = 'substitute';
+    });
+    holidayCache[y] = list;
+    return list;
+  }
+
+  /** Key of the Japanese public holiday on this date ('newYear', 'substitute', ...) or ''. */
+  function holidayOf(ymd) {
+    if (!isValidYmd(ymd)) return '';
+    return holidaysOfYear(+ymd.slice(0, 4))[ymd] || '';
+  }
+
+  /** Name of the holiday on this date in lang (ja, en, ko, de; else Japanese) or ''. */
+  function holidayName(ymd, lang) {
+    var names = HOLIDAY_NAMES[holidayOf(ymd)];
+    return names ? (names[lang] || names.ja) : '';
+  }
+
+  /** Closed because of a holiday? service.closedOnHolidays, except the dates in service.holidayOpenDates. */
+  function isHolidayClosed(service, ymd) {
+    return !!(service && service.closedOnHolidays) && !!holidayOf(ymd) &&
+      (service.holidayOpenDates || []).indexOf(ymd) === -1;
+  }
+
   /** Local date of a Date object as 'YYYY-MM-DD' (kiosk clock). */
   function localYmd(date) {
     return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
@@ -192,7 +272,7 @@ var KioskLogic = (function () {
       var slots = (day.slots || []).filter(function (s) {
         return slotFitsLanguage(config, lang, weekday, parseHHMM(s.start), parseHHMM(s.end));
       });
-      return { date: day.date, weekday: day.weekday, closed: day.closed, slots: slots };
+      return { date: day.date, weekday: day.weekday, closed: day.closed, slots: slots, taken: day.taken || [] };
     });
   }
 
@@ -392,13 +472,62 @@ var KioskLogic = (function () {
   }
 
   /**
+   * Booked times of one day, for display only: the iPad and the website show them greyed out
+   * between the free times, so visitors see that the studio is busy. Every booking inside an
+   * opening block is cut into pieces of the slot length, starting at its own start time
+   * (a 14:00–15:15 booking with 45-min slots shows 14:00 and 14:45; a further piece needs at
+   * least half a slot of the booking, so 13:00–14:00 shows only 13:00). Same rules as the free
+   * slots: not before now + lead, no start after lastStart. All-day events (closures) are left
+   * out; the day then simply has no free time. Pieces never start inside a free slot.
+   * opts: {blocks, busy, nowMinutes, leadMinutes, durationMinutes} -> [{start, end}] ('HH:MM')
+   */
+  function computeTakenSlots(opts) {
+    var duration = opts.durationMinutes;
+    var earliest = opts.nowMinutes + (opts.leadMinutes || 0);
+    var taken = [];
+    if (!(duration > 0)) return taken;
+    var busy = mergeIntervals((opts.busy || []).filter(function (b) {
+      return b.end > b.start && !(b.start <= 0 && b.end >= DAY_MINUTES);
+    }));
+    (opts.blocks || []).forEach(function (block) {
+      var start = parseHHMM(block.start);
+      var end = parseHHMM(block.end);
+      var limit = lastStartOf(block);
+      if (isNaN(start) || isNaN(end) || start >= end) return;
+      busy.forEach(function (b) {
+        var first = Math.max(b.start, start);
+        // a further piece only when at least half of it is booked (no "13:45 booked" right before "14:00 free")
+        for (var t = first; t < b.end && t < end && t <= limit && (t === first || b.end - t >= duration / 2); t += duration) {
+          if (t >= earliest) taken.push({ start: t, end: Math.min(t + duration, end) });
+        }
+      });
+    });
+    taken.sort(function (a, b) { return a.start - b.start; });
+    return taken.map(function (s) { return { start: formatHHMM(s.start), end: formatHHMM(s.end) }; });
+  }
+
+  /** Overlapping or touching intervals joined, sorted by start. */
+  function mergeIntervals(list) {
+    var sorted = list.slice().sort(function (a, b) { return a.start - b.start; });
+    var out = [];
+    sorted.forEach(function (b) {
+      var last = out[out.length - 1];
+      if (last && b.start <= last.end) last.end = Math.max(last.end, b.end);
+      else out.push({ start: b.start, end: b.end });
+    });
+    return out;
+  }
+
+  /**
    * Booking options of one day. dayIndex 0 = today (lead time and "now" apply),
-   * later days start at the opening time. Closed days (weekday, holiday) have no blocks.
+   * later days start at the opening time. Closed days (weekday, holiday: closedOnHolidays or
+   * opts.closed, e.g. the backend's holiday calendar) have no blocks.
    * opts: {service, persons, date, dayIndex, nowMinutes, busy, closed, leadMinutes, stepMinutes, maxSlots,
    *        durationMinutes (optional, e.g. the website's menu choice; default durationFor)}
    */
   function dayOptions(opts) {
-    var closed = !!opts.closed || !isOpenWeekday(opts.service, weekdayOf(opts.date));
+    var closed = !!opts.closed || !isOpenWeekday(opts.service, weekdayOf(opts.date)) ||
+      isHolidayClosed(opts.service, opts.date);
     return {
       blocks: closed ? [] : opts.service.openingBlocks,
       busy: opts.busy || [],
@@ -417,24 +546,36 @@ var KioskLogic = (function () {
    *        leadMinutes, stepMinutes, maxSlots, durationMinutes (optional),
    *        blockedWindows: [{days, start:'HH:MM', end:'HH:MM'}]  optional, counted as busy
    *                        (website: languageWindows for the visit language)}
-   * -> [{date, weekday, closed, slots: [{start, end}]}]
+   * -> [{date, weekday, closed, slots: [{start, end}], taken: [{start, end}]}]
+   *    closed: weekday, public holiday, closedDates or an entry over the whole day (all-day event)
+   *    taken: booked times for display (computeTakenSlots; only real bookings, not blockedWindows)
    */
   function computeWeek(opts) {
     var week = [];
     for (var i = 0; i < opts.days; i++) {
       var date = addDays(opts.today, i);
       var weekday = weekdayOf(date);
-      var busy = ((opts.busyByDate || {})[date] || []).slice();
+      var bookings = (opts.busyByDate || {})[date] || [];
+      // an entry over the whole day (all-day event, e.g. 年末年始) closes the day: 休業日, not 満席
+      var allDay = bookings.some(function (b) { return b.start <= 0 && b.end >= DAY_MINUTES; });
+      var busy = bookings.slice();
       (opts.blockedWindows || []).forEach(function (w) {
         if (!w.days || w.days.indexOf(weekday) !== -1) busy.push({ start: parseHHMM(w.start), end: parseHHMM(w.end) });
       });
       var o = dayOptions({
         service: opts.service, persons: opts.persons, durationMinutes: opts.durationMinutes,
         date: date, dayIndex: i, nowMinutes: opts.nowMinutes,
-        busy: busy, closed: !!(opts.closedDates || {})[date],
+        busy: busy, closed: !!(opts.closedDates || {})[date] || allDay,
         leadMinutes: opts.leadMinutes, stepMinutes: opts.stepMinutes, maxSlots: opts.maxSlots
       });
-      week.push({ date: date, weekday: weekday, closed: o.closed, slots: o.closed ? [] : computeFreeSlots(o) });
+      week.push({
+        date: date, weekday: weekday, closed: o.closed,
+        slots: o.closed ? [] : computeFreeSlots(o),
+        taken: o.closed ? [] : computeTakenSlots({
+          blocks: o.blocks, busy: bookings, nowMinutes: o.nowMinutes,
+          leadMinutes: o.leadMinutes, durationMinutes: o.durationMinutes
+        })
+      });
     }
     return week;
   }
@@ -926,6 +1067,9 @@ var KioskLogic = (function () {
     daysBetween: daysBetween,
     weekdayOf: weekdayOf,
     dateParts: dateParts,
+    holidayOf: holidayOf,
+    holidayName: holidayName,
+    isHolidayClosed: isHolidayClosed,
     localYmd: localYmd,
     isOpenWeekday: isOpenWeekday,
     dayOptions: dayOptions,
@@ -970,6 +1114,7 @@ var KioskLogic = (function () {
     durationFor: durationFor,
     subtractIntervals: subtractIntervals,
     computeFreeSlots: computeFreeSlots,
+    computeTakenSlots: computeTakenSlots,
     isIntervalFree: isIntervalFree,
     decideNow: decideNow,
     normalizeName: normalizeName,

@@ -89,7 +89,10 @@ var KIOSK_I18N = {
       return (p.offset === 0 ? '本日 ' : p.offset === 1 ? '明日 ' : '') + p.m + '月' + p.d + '日（' + '日月火水木金土'.charAt(p.w) + '）';
     },
     dayClosed: '休業日',
+    dayHoliday: '祝日',
+    holidaysClosed: function (list) { return '祝日のため休業：' + list.join('、'); },
     dayFull: '満席',
+    slotTaken: '予約済み',
     todayFull: '本日はご予約可能な時間がありません。別の日をお選びください。',
     dayPicker: '日にち',
     confirmTitle: '受付が完了しました',
@@ -191,7 +194,10 @@ var KIOSK_I18N = {
       return prefix + mon + ' ' + p.d;
     },
     dayClosed: 'Closed',
+    dayHoliday: 'Holiday',
+    holidaysClosed: function (list) { return 'Closed for public holidays: ' + list.join(', '); },
     dayFull: 'Full',
+    slotTaken: 'Booked',
     todayFull: 'No more free times today. Please choose another day.',
     dayPicker: 'Day',
     confirmTitle: 'Request sent',
@@ -290,7 +296,10 @@ var KIOSK_I18N = {
       return (p.offset === 0 ? '오늘 ' : p.offset === 1 ? '내일 ' : '') + p.m + '월 ' + p.d + '일 (' + '일월화수목금토'.charAt(p.w) + ')';
     },
     dayClosed: '휴무',
+    dayHoliday: '공휴일',
+    holidaysClosed: function (list) { return '공휴일 휴무: ' + list.join(', '); },
     dayFull: '마감',
+    slotTaken: '예약 마감',
     todayFull: '오늘은 예약 가능한 시간이 없습니다. 다른 날짜를 선택해 주세요.',
     dayPicker: '날짜',
     confirmTitle: '요청이 전달되었습니다',
@@ -391,7 +400,10 @@ var KIOSK_I18N = {
       return prefix + p.d + '. ' + mon;
     },
     dayClosed: 'Ruhetag',
+    dayHoliday: 'Feiertag',
+    holidaysClosed: function (list) { return 'Wegen Feiertag geschlossen: ' + list.join(', '); },
     dayFull: 'Belegt',
+    slotTaken: 'Belegt',
     todayFull: 'Heute ist leider nichts mehr frei. Bitte wählen Sie einen anderen Tag.',
     dayPicker: 'Tag',
     confirmTitle: 'Anfrage gesendet',

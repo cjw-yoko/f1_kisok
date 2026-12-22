@@ -98,6 +98,7 @@
     slotsInfo: $('slots-info'),
     dayStrip: $('day-strip'),
     dayHint: $('day-hint'),
+    dayHolidays: $('day-holidays'),
     requestLogo: $('request-logo'),
     slotsLoading: $('slots-loading'),
     slotsLoadError: $('slots-load-error'),
@@ -1050,6 +1051,7 @@
     el.slotGrid.hidden = true;
     el.dayStrip.innerHTML = '';
     el.dayHint.hidden = true;
+    el.dayHolidays.hidden = true;
     el.slotsInfo.textContent = '';
     el.noSlots.hidden = true;
     el.slotsLoadError.hidden = true;
@@ -1105,12 +1107,16 @@
     el.dayStrip.innerHTML = '';
     el.dayStrip.hidden = noneThisWeek;
     var weekdays = t('weekdaysShort');
+    var holidays = [];   // closed public holidays in the strip, named under it
     days.forEach(function (day) {
       var info = dayInfo(day);
       var available = day.slots.length > 0;
-      var sub = !available ? t(day.closed ? 'dayClosed' : 'dayFull')
+      var holiday = L.holidayName(day.date, state.lang);
+      var sub = !available ? t(day.closed ? (holiday ? 'dayHoliday' : 'dayClosed') : 'dayFull')
         : info.offset === 0 ? t('today') : info.offset === 1 ? t('tomorrow') : t('monthShort', info.m);
-      var chip = button('day-chip' + (day.date === state.selectedDate ? ' is-selected' : '') + (info.offset === 0 ? ' is-today' : ''), [
+      if (holiday && day.closed) holidays.push(dayLabel(day) + ' ' + holiday);
+      var chip = button('day-chip' + (day.date === state.selectedDate ? ' is-selected' : '') + (info.offset === 0 ? ' is-today' : '') +
+        (holiday ? ' is-holiday' : ''), [
         span('day-wd', weekdays[info.w]),
         span('day-num', String(info.d)),
         span('day-sub', sub)
@@ -1121,9 +1127,11 @@
       });
       chip.disabled = !available;
       chip.setAttribute('aria-pressed', day.date === state.selectedDate ? 'true' : 'false');
-      chip.setAttribute('aria-label', dayLabel(day) + (available ? '' : ', ' + sub));
+      chip.setAttribute('aria-label', dayLabel(day) + (holiday ? ', ' + holiday : '') + (available ? '' : ', ' + sub));
       el.dayStrip.appendChild(chip);
     });
+    el.dayHolidays.textContent = holidays.length ? t('holidaysClosed', holidays) : '';
+    el.dayHolidays.hidden = noneThisWeek || !holidays.length;
 
     // today is full, but another day is free: say so once
     var todayFull = days[0] && !days[0].slots.length && !noneThisWeek;
@@ -1145,11 +1153,23 @@
     el.slotGrid.hidden = !day;
     el.slotsInfo.textContent = day ? t('slotsIntro', { day: dayLabel(day), duration: state.week.duration }) : '';
     if (!day) return;
-    day.slots.forEach(function (slot) {
-      var btn = button('btn-slot js-submit', [document.createTextNode(slot.start)], function () { submitService('later', slot, day); });
-      btn.setAttribute('aria-label', t('slotAria', { day: dayLabel(day), range: rangeText(slot) }));
-      el.slotGrid.appendChild(btn);
-    });
+    // free times and, greyed out between them, the booked ones (day.taken), in time order
+    var free = day.slots.map(function (slot) { return { slot: slot, taken: false }; });
+    var booked = (day.taken || []).map(function (slot) { return { slot: slot, taken: true }; });
+    free.concat(booked).sort(function (a, b) { return a.slot.start < b.slot.start ? -1 : a.slot.start > b.slot.start ? 1 : 0; })
+      .forEach(function (item) {
+        var slot = item.slot;
+        var btn;
+        if (item.taken) {
+          btn = button('btn-slot btn-slot-taken', [span('slot-time', slot.start), span('slot-taken', t('slotTaken'))], function () {});
+          btn.disabled = true;
+          btn.setAttribute('aria-label', slot.start + ' ' + t('slotTaken'));
+        } else {
+          btn = button('btn-slot js-submit', [document.createTextNode(slot.start)], function () { submitService('later', slot, day); });
+          btn.setAttribute('aria-label', t('slotAria', { day: dayLabel(day), range: rangeText(slot) }));
+        }
+        el.slotGrid.appendChild(btn);
+      });
   }
 
   /* =================== sending =================== */

@@ -482,6 +482,11 @@ input[aria-invalid="true"] { border-color: var(--error); }
 .day-chip.is-selected .day-wd, .day-chip.is-selected .day-sub { color: rgba(255, 255, 255, .85); }
 .day-chip:disabled { opacity: 1; background: transparent; border-style: dashed; border-color: var(--line); color: var(--ink-3); }
 .day-chip:disabled .day-wd { color: var(--ink-3); }
+/* Japanese public holidays: date in red; closed ones on a pale red ground, named under the strip */
+.day-chip.is-holiday:not(.is-selected) .day-num { color: var(--red-strong); }
+.day-chip.is-holiday:disabled { background: rgba(222, 58, 44, .06); border-color: rgba(196, 48, 31, .35); }
+.day-chip.is-holiday:disabled .day-sub { color: var(--red-strong); }
+.day-holidays { margin-top: 10px; font-size: 16px; font-weight: 500; line-height: 1.5; color: var(--red-strong); }
 .day-hint {
   margin-top: 12px;
   padding: 10px 16px;
@@ -507,6 +512,20 @@ input[aria-invalid="true"] { border-color: var(--error); }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Booked times between the free ones (day.taken): greyed out, not tappable */
+.btn-slot-taken {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--paper-3);
+  border-color: var(--line);
+  color: var(--ink-3);
+}
+.btn-slot-taken:disabled { opacity: 1; }
+.slot-time { line-height: 1.1; }
+.slot-taken { font-family: var(--body); font-size: 14px; font-weight: 500; letter-spacing: .04em; line-height: 1.2; }
 
 .notice {
   background: var(--paper-2);
